@@ -1,0 +1,117 @@
+import { DatabaseSync } from "node:sqlite";
+import { mkdirSync } from "node:fs";
+import path from "node:path";
+
+export type Business = {
+  id: number;
+  name: string;
+  owner_tg_id: string | null;
+  wallet: string; // Altana smart wallet = the float
+  policy: string | null;
+  session_json: string | null; // serializeSession() output, no secret inside
+  approval_over: number; // requests above this (naira) need the owner's yes
+  join_code: string; // staff use it to link their Telegram to the business
+  created_at: number;
+};
+
+export type Staff = {
+  id: number;
+  business_id: number;
+  name: string;
+  tg_id: string | null;
+  wallet: string;
+  per_request: number;
+  daily: number;
+  max_open: number;
+  active: number;
+};
+
+export type RequestStatus = "pending_approval" | "approved" | "paid" | "retired" | "rejected" | "failed";
+
+export type PettyRequest = {
+  id: number;
+  business_id: number;
+  staff_id: number;
+  amount: number;
+  purpose: string;
+  category: string;
+  status: RequestStatus;
+  onchain_id: string; // bytes32 used in the policy contract
+  memo: string; // bytes32 hash of the request text
+  pay_tx: string | null;
+  convert_tx: string | null;
+  receipt_path: string | null;
+  receipt_amount: number | null;
+  receipt_hash: string | null;
+  retire_tx: string | null;
+  note: string | null;
+  created_at: number;
+  paid_at: number | null;
+  retired_at: number | null;
+};
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS businesses (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL,
+  owner_tg_id TEXT,
+  wallet TEXT NOT NULL UNIQUE,
+  policy TEXT,
+  session_json TEXT,
+  approval_over REAL NOT NULL DEFAULT 10000,
+  join_code TEXT NOT NULL UNIQUE,
+  created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS staff (
+  id INTEGER PRIMARY KEY,
+  business_id INTEGER NOT NULL REFERENCES businesses(id),
+  name TEXT NOT NULL,
+  tg_id TEXT,
+  wallet TEXT NOT NULL,
+  per_request REAL NOT NULL,
+  daily REAL NOT NULL,
+  max_open INTEGER NOT NULL DEFAULT 1,
+  active INTEGER NOT NULL DEFAULT 1,
+  UNIQUE (business_id, wallet)
+);
+CREATE TABLE IF NOT EXISTS requests (
+  id INTEGER PRIMARY KEY,
+  business_id INTEGER NOT NULL REFERENCES businesses(id),
+  staff_id INTEGER NOT NULL REFERENCES staff(id),
+  amount REAL NOT NULL,
+  purpose TEXT NOT NULL,
+  category TEXT NOT NULL,
+  status TEXT NOT NULL,
+  onchain_id TEXT NOT NULL UNIQUE,
+  memo TEXT NOT NULL,
+  pay_tx TEXT,
+  convert_tx TEXT,
+  receipt_path TEXT,
+  receipt_amount REAL,
+  receipt_hash TEXT,
+  retire_tx TEXT,
+  note TEXT,
+  created_at INTEGER NOT NULL,
+  paid_at INTEGER,
+  retired_at INTEGER
+);
+CREATE TABLE IF NOT EXISTS txlog (
+  hash TEXT PRIMARY KEY,
+  business_id INTEGER,
+  kind TEXT NOT NULL,          -- convert | disburse | retire | setup | revoke | x402
+  detail TEXT,
+  counterparty TEXT,
+  team INTEGER NOT NULL DEFAULT 0, -- 1 = our own test activity, never counted as a user
+  created_at INTEGER NOT NULL
+);
+`;
+
+export function openDb(dataDir: string, file = "imprest.db"): DatabaseSync {
+  mkdirSync(dataDir, { recursive: true });
+  const db = new DatabaseSync(file === ":memory:" ? ":memory:" : path.join(dataDir, file));
+  db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
+  db.exec(SCHEMA);
+  return db;
+}
+
+export const now = () => Math.floor(Date.now() / 1000);
