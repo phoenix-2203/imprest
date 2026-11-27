@@ -1,4 +1,10 @@
+import { existsSync } from "node:fs";
+import path from "node:path";
 import type { Address } from "viem";
+
+// Load the repo's .env ourselves (works the same under tsx, node and watch mode).
+const envFile = process.env.ENV_FILE ?? path.resolve(import.meta.dirname, "../../.env");
+if (existsSync(envFile)) process.loadEnvFile(envFile);
 
 function req(name: string): string {
   const v = process.env[name];
