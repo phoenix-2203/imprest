@@ -1,0 +1,98 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { decodeFunctionData, type Hex } from "viem";
+import { openDb, now } from "../src/db.js";
+import { ask, decide, retire, type Deps } from "../src/engine.js";
+import { policyAbi, TEXTILE_REACTOR } from "../src/chain.js";
+import type { Call } from "../src/textile.js";
+
+const N = (n: number) => BigInt(n) * 1_000_000n;
+
+function world(opts: { balance?: bigint; open?: number } = {}) {
+  const db = openDb("/tmp", ":memory:");
+  db.prepare("INSERT INTO businesses (name, wallet, policy, session_json, approval_over, join_code, created_at) VALUES (?, ?, ?, '{}', 10000, 'ADE1', ?)").run(
+    "Ade Stores",
+    "0x00000000000000000000000000000000000000b1",
+    "0x00000000000000000000000000000000000000c1",
+    now(),
+  );
+  db.prepare("INSERT INTO staff (business_id, name, tg_id, wallet, per_request, daily) VALUES (1, 'Tunde', '42', '0x00000000000000000000000000000000000000a1', 20000, 30000)").run();
+  const batches: Call[][] = [];
+  let balance = opts.balance ?? N(100_000);
+  let tx = 0;
+  const deps: Deps = {
+    db,
+    bufferNaira: 20000,
+    readLimits: async () => ({ active: true, openAdvances: opts.open ?? 0, maxOpen: 1, perRequestUnits: N(20000), dailyLeft: N(30000), floatLeft: N(100000) }),
+    cngnBalance: async () => balance,
+    quote: async (_t, want) => ({ rfqId: "r", claimToken: "c", takerPays: 1n, buyAmount: want, rateRay: 0n, expiresAt: Date.now() + 30000, reactor: TEXTILE_REACTOR, swap: { to: TEXTILE_REACTOR, data: "0xabcd", value: 0n } }),
+    reportSwap: async () => {},
+    run: async (_b, calls) => {
+      batches.push(calls);
+      return `0x${(++tx).toString(16).padStart(64, "0")}` as Hex;
+    },
+  };
+  return { deps, batches, setBalance: (b: bigint) => (balance = b) };
+}
+
+test("small request pays straight away through the policy", async () => {
+  const { deps, batches } = world();
+  const out = await ask(deps, 1, "8000 diesel for gen");
+  assert.equal(out.ok, true);
+  assert.equal(out.request?.status, "paid");
+  assert.equal(batches.length, 1);
+  const call = decodeFunctionData({ abi: policyAbi, data: batches[0][0].data });
+  assert.equal(call.functionName, "disburse");
+  assert.equal(call.args[2], N(8000));
+});
+
+test("large request waits for the owner, then pays", async () => {
+  const { deps, batches } = world();
+  const out = await ask(deps, 1, "15000 printer repair");
+  assert.equal(out.request?.status, "pending_approval");
+  assert.equal(batches.length, 0);
+  const paid = await decide(deps, out.request!.id, true);
+  assert.equal(paid.request?.status, "paid");
+});
+
+test("declined requests never pay", async () => {
+  const { deps, batches } = world();
+  const out = await ask(deps, 1, "15000 printer repair");
+  await decide(deps, out.request!.id, false);
+  assert.equal(batches.length, 0);
+});
+
+test("buys cNGN on Textile first when the float is short, with a buffer", async () => {
+  const { deps, batches } = world({ balance: N(1000) });
+  const out = await ask(deps, 1, "8000 diesel");
+  assert.equal(out.request?.status, "paid");
+  assert.equal(batches.length, 2);
+  assert.equal(batches[0].length, 3); // approve, swap, reset
+  assert.equal(batches[0][1].to, TEXTILE_REACTOR);
+  assert.ok(out.request?.convert_tx);
+});
+
+test("staff with an open advance are told to retire it first", async () => {
+  const { deps } = world({ open: 1 });
+  const out = await ask(deps, 1, "2000 transport");
+  assert.equal(out.ok, false);
+  assert.match(out.message, /retire/);
+});
+
+test("retiring with a receipt closes the advance and reports change", async () => {
+  const { deps, batches } = world();
+  await ask(deps, 1, "8000 diesel");
+  const out = await retire(deps, 1, new TextEncoder().encode("photo-bytes"), 7500, "receipts/1.jpg");
+  assert.equal(out.request?.status, "retired");
+  assert.match(out.message, /₦500 change/);
+  const call = decodeFunctionData({ abi: policyAbi, data: batches[1][0].data });
+  assert.equal(call.functionName, "retire");
+  assert.equal(call.args[1], N(7500));
+});
+
+test("a receipt above the advance is refused", async () => {
+  const { deps } = world();
+  await ask(deps, 1, "8000 diesel");
+  const out = await retire(deps, 1, new Uint8Array([1]), 9000, "r.jpg");
+  assert.equal(out.ok, false);
+});
