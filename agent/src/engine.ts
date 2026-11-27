@@ -1,0 +1,132 @@
+import { encodeFunctionData, keccak256, concat, toHex, type Address, type Hex } from "viem";
+import type { DatabaseSync } from "node:sqlite";
+import { policyAbi, toUnits, fromUnits, TOKENS } from "./chain.js";
+import { check, parseRequest, onchainId, memoHash, fmt, type Limits } from "./rules.js";
+import { conversionCalls, type Call, type FirmQuote } from "./textile.js";
+import { now, type Business, type PettyRequest, type Staff } from "./db.js";
+
+/** What the engine needs from the outside world; swapped for fakes in tests. */
+export type Deps = {
+  db: DatabaseSync;
+  readLimits(policy: Address, staff: Address): Promise<Omit<Limits, "dailyLeft" | "floatLeft"> & { dailyLeft: bigint; floatLeft: bigint; perRequestUnits: bigint }>;
+  cngnBalance(wallet: Address): Promise<bigint>;
+  quote(taker: Address, buyAmount: bigint): Promise<FirmQuote>;
+  reportSwap(q: FirmQuote, tx: Hex): Promise<void>;
+  run(business: Business, calls: Call[]): Promise<Hex>;
+  bufferNaira: number;
+};
+
+export type Outcome = { ok: boolean; message: string; request?: PettyRequest };
+
+const getBusiness = (d: Deps, id: number) => d.db.prepare("SELECT * FROM businesses WHERE id = ?").get(id) as Business;
+const getStaff = (d: Deps, id: number) => d.db.prepare("SELECT * FROM staff WHERE id = ?").get(id) as Staff;
+export const getRequest = (d: Deps, id: number) => d.db.prepare("SELECT * FROM requests WHERE id = ?").get(id) as PettyRequest | undefined;
+
+function logTx(d: Deps, hash: Hex, businessId: number, kind: string, detail: string, counterparty: string | null) {
+  d.db
+    .prepare("INSERT OR IGNORE INTO txlog (hash, business_id, kind, detail, counterparty, created_at) VALUES (?, ?, ?, ?, ?, ?)")
+    .run(hash, businessId, kind, detail, counterparty, now());
+}
+
+/** A staff member asks. Returns what to tell them; pays straight away when no approval is needed. */
+export async function ask(d: Deps, staffId: number, text: string): Promise<Outcome> {
+  const parsed = parseRequest(text);
+  if (!parsed) return { ok: false, message: 'Tell me the amount and what it\'s for, e.g. "8000 diesel for generator".' };
+  const s = getStaff(d, staffId);
+  const b = getBusiness(d, s.business_id);
+  if (!b.policy || !b.session_json) return { ok: false, message: "Petty cash isn't set up for this business yet." };
+
+  const raw = await d.readLimits(b.policy as Address, s.wallet as Address);
+  const limits: Limits = {
+    ...raw,
+    perRequest: fromUnits(raw.perRequestUnits),
+    dailyLeft: fromUnits(raw.dailyLeft),
+    floatLeft: fromUnits(raw.floatLeft),
+  };
+  const verdict = check(parsed.amount, limits, b.approval_over);
+  if (!verdict.ok) return { ok: false, message: verdict.reason };
+
+  const created = now();
+  const status = verdict.needsOwner ? "pending_approval" : "approved";
+  const info = d.db
+    .prepare(
+      "INSERT INTO requests (business_id, staff_id, amount, purpose, category, status, onchain_id, memo, created_at) VALUES (?, ?, ?, ?, ?, ?, '', '', ?)",
+    )
+    .run(b.id, s.id, parsed.amount, parsed.purpose, parsed.category, status, created);
+  const id = Number(info.lastInsertRowid);
+  d.db
+    .prepare("UPDATE requests SET onchain_id = ?, memo = ? WHERE id = ?")
+    .run(onchainId(b.wallet, id, created), memoHash(s.wallet, parsed.amount, parsed.purpose, parsed.category), id);
+
+  if (verdict.needsOwner) {
+    return { ok: true, message: `₦${fmt(parsed.amount)} for ${parsed.purpose} is above ₦${fmt(b.approval_over)}, so I've asked the owner.`, request: getRequest(d, id) };
+  }
+  return pay(d, id);
+}
+
+export async function decide(d: Deps, requestId: number, approve: boolean): Promise<Outcome> {
+  const r = getRequest(d, requestId);
+  if (!r || r.status !== "pending_approval") return { ok: false, message: "That request isn't waiting for a decision." };
+  if (!approve) {
+    d.db.prepare("UPDATE requests SET status = 'rejected' WHERE id = ?").run(requestId);
+    return { ok: true, message: "Declined.", request: getRequest(d, requestId) };
+  }
+  d.db.prepare("UPDATE requests SET status = 'approved' WHERE id = ?").run(requestId);
+  return pay(d, requestId);
+}
+
+/** Tops up cNGN from the dollar float if needed, then pays through the policy contract. */
+export async function pay(d: Deps, requestId: number): Promise<Outcome> {
+  const r = getRequest(d, requestId)!;
+  const b = getBusiness(d, r.business_id);
+  const s = getStaff(d, r.staff_id);
+  const amount = toUnits(r.amount);
+  try {
+    const have = await d.cngnBalance(b.wallet as Address);
+    if (have < amount) {
+      // Buy what's missing plus a buffer, so not every request triggers a swap.
+      const want = amount - have + toUnits(d.bufferNaira);
+      const q = await d.quote(b.wallet as Address, want);
+      if (Date.now() >= q.expiresAt) throw new Error("Quote expired before we could use it");
+      const cTx = await d.run(b, conversionCalls(q, TOKENS.USDT));
+      await d.reportSwap(q, cTx);
+      d.db.prepare("UPDATE requests SET convert_tx = ? WHERE id = ?").run(cTx, requestId);
+      logTx(d, cTx, b.id, "convert", `${fromUnits(q.takerPays)} USDT -> ${fromUnits(q.buyAmount)} cNGN`, null);
+    }
+    const data = encodeFunctionData({
+      abi: policyAbi,
+      functionName: "disburse",
+      args: [r.onchain_id as Hex, s.wallet as Address, amount, r.memo as Hex],
+    });
+    const tx = await d.run(b, [{ to: b.policy as Address, data, value: 0n }]);
+    d.db.prepare("UPDATE requests SET status = 'paid', pay_tx = ?, paid_at = ? WHERE id = ?").run(tx, now(), requestId);
+    logTx(d, tx, b.id, "disburse", `₦${r.amount} ${r.category}: ${r.purpose}`, s.wallet);
+    return { ok: true, message: `Sent ₦${fmt(r.amount)} cNGN for ${r.purpose}. Send a photo of the receipt here when you have it.`, request: getRequest(d, requestId) };
+  } catch (e: any) {
+    d.db.prepare("UPDATE requests SET status = 'failed', note = ? WHERE id = ?").run(String(e?.message ?? e).slice(0, 500), requestId);
+    return { ok: false, message: "I couldn't send it just now. The owner has been told.", request: getRequest(d, requestId) };
+  }
+}
+
+/** Closes the staff member's open advance against a receipt. `spent` is what the receipt shows. */
+export async function retire(d: Deps, staffId: number, receipt: Uint8Array, spent: number, receiptPath: string): Promise<Outcome> {
+  const r = d.db
+    .prepare("SELECT * FROM requests WHERE staff_id = ? AND status = 'paid' ORDER BY paid_at ASC LIMIT 1")
+    .get(staffId) as PettyRequest | undefined;
+  if (!r) return { ok: false, message: "You have no open advance to retire." };
+  if (spent > r.amount) return { ok: false, message: `The receipt shows more than the ₦${fmt(r.amount)} advance. Send the right amount.` };
+  const b = getBusiness(d, r.business_id);
+  const receiptHash = keccak256(concat([keccak256(receipt), toHex(`:${spent}`)]));
+  const data = encodeFunctionData({ abi: policyAbi, functionName: "retire", args: [r.onchain_id as Hex, toUnits(spent), receiptHash] });
+  const tx = await d.run(b, [{ to: b.policy as Address, data, value: 0n }]);
+  d.db
+    .prepare("UPDATE requests SET status = 'retired', receipt_path = ?, receipt_amount = ?, receipt_hash = ?, retire_tx = ?, retired_at = ? WHERE id = ?")
+    .run(receiptPath, spent, receiptHash, tx, now(), r.id);
+  logTx(d, tx, b.id, "retire", `₦${spent} of ₦${r.amount}`, null);
+  const change = r.amount - spent;
+  return {
+    ok: true,
+    message: change > 0 ? `Retired. Please return ₦${fmt(change)} change to the float.` : "Retired. Thank you.",
+    request: getRequest(d, r.id),
+  };
+}
