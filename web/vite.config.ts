@@ -6,10 +6,10 @@ export default defineConfig({
     target: "es2022",
     rollupOptions: {
       input: {
-        index: resolve(__dirname, "index.html"),
-        owner: resolve(__dirname, "owner.html"),
-        staff: resolve(__dirname, "staff.html"),
-        proof: resolve(__dirname, "proof.html"),
+        index: resolve(import.meta.dirname, "index.html"),
+        owner: resolve(import.meta.dirname, "owner.html"),
+        staff: resolve(import.meta.dirname, "staff.html"),
+        proof: resolve(import.meta.dirname, "proof.html"),
       },
     },
   },
