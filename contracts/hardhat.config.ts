@@ -13,7 +13,16 @@ subtask(TASK_COMPILE_SOLIDITY_GET_SOLC_BUILD).setAction(async ({ solcVersion }, 
   return runSuper();
 });
 
+const deployer = process.env.DEPLOYER_PRIVATE_KEY;
+
 const config: HardhatUserConfig = {
   solidity: { version: "0.8.24", settings: { optimizer: { enabled: true, runs: 500 }, evmVersion: "cancun" } },
+  networks: {
+    celo: {
+      url: process.env.CELO_RPC_URL ?? "https://forno.celo.org",
+      chainId: 42220,
+      accounts: deployer ? [deployer] : [],
+    },
+  },
 };
 export default config;
