@@ -4,12 +4,15 @@ import { TASK_COMPILE_SOLIDITY_GET_SOLC_BUILD } from "hardhat/builtin-tasks/task
 import type { HardhatUserConfig } from "hardhat/config";
 import path from "node:path";
 
-// Use the solc-js compiler from npm instead of downloading a native binary.
+// Use the solc-js compiler from npm when its version matches (no native download needed).
+// Otherwise fall back to Hardhat's normal download.
 subtask(TASK_COMPILE_SOLIDITY_GET_SOLC_BUILD).setAction(async ({ solcVersion }, _hre, runSuper) => {
-  if (solcVersion === "0.8.24") {
-    const compilerPath = path.join(path.dirname(require.resolve("solc/package.json")), "soljson.js");
-    return { compilerPath, isSolcJs: true, version: solcVersion, longVersion: "0.8.24+commit.e11b9ed9" };
-  }
+  try {
+    const pkg = require.resolve("solc/package.json", { paths: [__dirname] });
+    if (require(pkg).version === solcVersion) {
+      return { compilerPath: path.join(path.dirname(pkg), "soljson.js"), isSolcJs: true, version: solcVersion, longVersion: `${solcVersion}+commit.e11b9ed9` };
+    }
+  } catch {}
   return runSuper();
 });
 
