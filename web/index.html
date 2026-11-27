@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Imprest · Petty cash that keeps its own books</title>
+    <meta name="description" content="Staff ask for petty cash on Telegram. An agent pays them in cNGN from a dollar float, inside limits you set, and won't pay again until they bring a receipt. On Celo." />
+  </head>
+  <body>
+    <main>
+      <h1>Petty cash that keeps its own books.</h1>
+      <p class="lead">Your staff ask on Telegram: "8000 diesel for generator". Imprest checks it against the limits you set, pays them in naira stablecoin from a float you keep in dollars, and won't pay them again until they send the receipt. At month-end the petty cash book is already done.</p>
+      <p><a class="btn" href="/owner.html">Set up for my business</a> <a class="btn ghost" href="/proof.html">See it working</a></p>
+      <div class="row">
+        <div class="card"><h2>Limits that hold</h2><p class="muted">Who can be paid, how much per request and per day are enforced by a contract on Celo, not by trust.</p></div>
+        <div class="card"><h2>Receipts or nothing</h2><p class="muted">Each advance is "retired" against a receipt. No receipt, no next payment. Change owed back is tracked.</p></div>
+        <div class="card"><h2>Float in dollars</h2><p class="muted">Keep the float in USD₮. The agent buys cNGN on Textile FX only when it's needed.</p></div>
+        <div class="card"><h2>Yours to stop</h2><p class="muted">Your wallet, your passkey. Revoke the agent in one transaction and it can't move a kobo.</p></div>
+      </div>
+    </main>
+    <script type="module">import "./src/shared.ts"; import { header } from "./src/shared.ts"; header("/");</script>
+  </body>
+</html>
