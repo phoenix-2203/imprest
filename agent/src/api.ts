@@ -61,6 +61,13 @@ export function makeApi(d: ApiDeps): Hono {
     return c.json({ ok: true, policy });
   });
 
+  /** The serialized session carries no secret; the owner's browser needs it to revoke. */
+  app.get("/api/me/session-json", (c) => {
+    const b = owner(c);
+    if (!b?.session_json) return c.json({ error: "no active session" }, 404);
+    return c.body(b.session_json, 200, { "content-type": "application/json" });
+  });
+
   app.post("/api/me/revoked", (c) => {
     const b = owner(c);
     if (!b) return c.json({ error: "unknown owner" }, 401);
