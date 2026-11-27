@@ -1,0 +1,30 @@
+import { serve } from "@hono/node-server";
+import { serveStatic } from "@hono/node-server/serve-static";
+import type { Address } from "viem";
+import { config } from "./config.js";
+import { openDb } from "./db.js";
+import { liveDeps } from "./live.js";
+import { makeBot } from "./bot.js";
+import { makeApi } from "./api.js";
+import { sessionPublicKey } from "./altana.js";
+import { factoryAbi, publicClient } from "./chain.js";
+
+const db = openDb(config.dataDir);
+const engine = liveDeps(db);
+const bot = makeBot(engine);
+const me = await bot.api.getMe();
+
+const app = makeApi({
+  engine,
+  botUsername: me.username,
+  dataDir: config.dataDir,
+  sessionKey: (wallet) => sessionPublicKey(wallet),
+  policyOf: (wallet: Address) => publicClient.readContract({ address: config.factory(), abi: factoryAbi, functionName: "policyOf", args: [wallet] }),
+});
+app.get("/config.json", (c) => c.json({ factory: config.factory(), bot: me.username }));
+app.use("/*", serveStatic({ root: "../web/dist" }));
+
+serve({ fetch: app.fetch, port: config.port }, () => console.log(`Imprest on :${config.port} · bot @${me.username}`));
+bot.start({ drop_pending_updates: true, onStart: () => console.log("bot polling") });
+
+for (const sig of ["SIGINT", "SIGTERM"] as const) process.on(sig, () => bot.stop().finally(() => process.exit(0)));
