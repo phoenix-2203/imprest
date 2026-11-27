@@ -1,0 +1,14 @@
+node_modules/
+.env
+.env.*
+!.env.example
+*.db
+*.db-*
+dist/
+build/
+cache/
+artifacts/
+typechain-types/
+coverage/
+.DS_Store
+secrets/
