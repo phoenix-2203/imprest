@@ -1,0 +1,77 @@
+import { keccak256, toHex, type Hex } from "viem";
+
+export const CATEGORIES = ["fuel", "transport", "supplies", "repairs", "food", "utilities", "other"] as const;
+export type Category = (typeof CATEGORIES)[number];
+
+const KEYWORDS: Record<Exclude<Category, "other">, string[]> = {
+  fuel: ["diesel", "petrol", "fuel", "gas", "pms", "ago", "generator", "gen"],
+  transport: ["transport", "bus", "uber", "bolt", "okada", "keke", "taxi", "fare", "delivery", "dispatch"],
+  supplies: ["paper", "printer", "ink", "toner", "stationery", "supplies", "bags", "nylon", "pen", "biro"],
+  repairs: ["repair", "fix", "plumber", "electrician", "mechanic", "service", "spare"],
+  food: ["food", "lunch", "water", "drinks", "snacks", "refreshment"],
+  utilities: ["nepa", "light", "electricity", "token", "data", "airtime", "recharge", "internet"],
+};
+
+export type ParsedRequest = { amount: number; purpose: string; category: Category };
+
+/**
+ * Reads a request typed the way people actually type them:
+ * "8000 diesel for gen", "₦8,000 for printer ink", "diesel 8k", "transport 2.5k".
+ */
+export function parseRequest(text: string): ParsedRequest | null {
+  const cleaned = text.replace(/[₦,]/g, "").replace(/\bnaira\b|\bngn\b/gi, "").trim();
+  const m = cleaned.match(/(\d+(?:\.\d+)?)\s*(k)?\b/i);
+  if (!m) return null;
+  let amount = Number(m[1]);
+  if (m[2]) amount *= 1000;
+  if (!Number.isFinite(amount) || amount <= 0) return null;
+  const purpose = cleaned.replace(m[0], "").replace(/\s+/g, " ").replace(/^(for|on)\s+/i, "").trim();
+  if (!purpose) return null;
+  return { amount: Math.round(amount * 100) / 100, purpose, category: categorize(purpose) };
+}
+
+export function categorize(purpose: string): Category {
+  const words = purpose.toLowerCase();
+  for (const [cat, keys] of Object.entries(KEYWORDS) as [Category, string[]][]) {
+    if (keys.some((k) => new RegExp(`\\b${k}\\b`).test(words))) return cat;
+  }
+  return "other";
+}
+
+export type Limits = {
+  perRequest: number;
+  dailyLeft: number; // what's left for this person today
+  floatLeft: number; // what's left for the whole float today
+  openAdvances: number;
+  maxOpen: number;
+  active: boolean;
+};
+
+export type Verdict =
+  | { ok: true; needsOwner: boolean }
+  | { ok: false; reason: string };
+
+/** Same checks the contract makes, run first so staff get a clear answer instead of a revert. */
+export function check(amount: number, limits: Limits, approvalOver: number): Verdict {
+  if (!limits.active) return { ok: false, reason: "You're not on this business's petty cash list. Ask the owner to add you." };
+  if (limits.openAdvances >= limits.maxOpen)
+    return { ok: false, reason: "You still have an advance to retire. Send the receipt for it first, then ask again." };
+  if (amount > limits.perRequest) return { ok: false, reason: `That's over your limit of ₦${fmt(limits.perRequest)} per request.` };
+  if (amount > limits.dailyLeft) return { ok: false, reason: `You have ₦${fmt(limits.dailyLeft)} left for today.` };
+  if (amount > limits.floatLeft) return { ok: false, reason: `The petty cash float has ₦${fmt(limits.floatLeft)} left for today.` };
+  return { ok: true, needsOwner: amount > approvalOver };
+}
+
+export function fmt(n: number): string {
+  return n.toLocaleString("en-NG", { maximumFractionDigits: 2 });
+}
+
+/** The bytes32 the contract keys the advance by: unique per business and request. */
+export function onchainId(businessWallet: string, requestRowId: number, createdAt: number): Hex {
+  return keccak256(toHex(`imprest:${businessWallet.toLowerCase()}:${requestRowId}:${createdAt}`));
+}
+
+/** Fixes the purpose at payment time: the memo on chain is the hash of what was asked for. */
+export function memoHash(staffWallet: string, amount: number, purpose: string, category: string): Hex {
+  return keccak256(toHex(JSON.stringify({ staff: staffWallet.toLowerCase(), amount, purpose, category })));
+}
