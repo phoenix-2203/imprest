@@ -1,0 +1,255 @@
+import { CELO, createClient, deserializeSession, serializeSession, type Signer } from "@altananetwork/sdk";
+import { encodeFunctionData, getAddress, type Address } from "viem";
+import { $, api, ATTRIBUTION, erc20, esc, factoryAbi, fromUnits, header, naira, policyAbi, pub, short, TEXTILE_REACTOR, TOKENS, txLink, units } from "./shared";
+
+header("/owner.html");
+const client = createClient({ chains: [CELO], appCode: ATTRIBUTION });
+const app = $("#app");
+const store = {
+  get token() { return localStorage.getItem("imprest.owner") ?? ""; },
+  set token(v: string) { localStorage.setItem("imprest.owner", v); },
+  get wallet() { return localStorage.getItem("imprest.wallet") ?? ""; },
+  set wallet(v: string) { localStorage.setItem("imprest.wallet", v); },
+};
+let cfg: { factory: Address; bot: string };
+let admin: { wallet: { address: Address }; signer: Signer } | null = null;
+
+/** Same scope as agent/src/permissions.ts: convert USD₮ and pay through the policy. Nothing else. */
+function agentPermissions(policy: Address, usdtPerDay: number) {
+  return {
+    calls: [
+      { to: TOKENS.USDT, signature: "approve(address,uint256)" },
+      { to: TEXTILE_REACTOR },
+      { to: policy, signature: "disburse(bytes32,address,uint128,bytes32)" },
+      { to: policy, signature: "retire(bytes32,uint128,bytes32)" },
+    ],
+    spend: [{ token: TOKENS.USDT, limit: units(usdtPerDay), period: "day" as const }],
+  };
+}
+
+/** The agent's key never leaves the server; the browser only needs its public half to grant it. */
+const agentSigner = (k: { address: Address; publicKey: `0x${string}` }): Signer => ({
+  type: "privateKey",
+  address: k.address,
+  publicKey: k.publicKey,
+  signDigest: async () => {
+    throw new Error("The agent key stays on the server");
+  },
+});
+
+async function unlock() {
+  if (admin) return admin;
+  const r = await client.recoverFromPasskey();
+  if (store.wallet && getAddress(r.address) !== getAddress(store.wallet)) throw new Error("That passkey belongs to a different wallet");
+  admin = { wallet: { address: r.address }, signer: r.signer };
+  return admin;
+}
+
+async function exec(calls: { to: Address; data: `0x${string}` }[]) {
+  const a = await unlock();
+  const r = await client.execute({ wallet: a.wallet, signer: a.signer, calls: calls.map((c) => ({ ...c, value: 0n })), feeToken: TOKENS.USDT });
+  if (r.status !== "CONFIRMED") throw new Error(`Transaction ${r.status.toLowerCase()} (code ${r.statusCode ?? "?"})`);
+  return r.transactionHash!;
+}
+
+function busy<T>(btn: HTMLButtonElement, out: HTMLElement, fn: () => Promise<T>) {
+  return async () => {
+    btn.disabled = true;
+    out.className = "msg";
+    out.textContent = "Working… approve with your passkey when asked.";
+    try {
+      await fn();
+    } catch (e: any) {
+      out.className = "msg bad";
+      out.textContent = e?.message ?? String(e);
+    } finally {
+      btn.disabled = false;
+    }
+  };
+}
+
+// ------------------------------------------------------------------ setup
+
+function setupView() {
+  app.innerHTML = `
+  <h1>Set up petty cash</h1>
+  <p class=lead>Your staff ask on Telegram. Imprest pays them in cNGN from a float you keep in dollars, only inside the limits you set here, and won't pay anyone again until they bring a receipt.</p>
+  <div class=card>
+    <ol class=steps>
+      <li class=now>Create your business wallet. A passkey (Face ID or fingerprint) holds it; nobody else, including us, can move your money.</li>
+      <li>Add USD₮ on Celo to the wallet.</li>
+      <li>Set your limits and switch the agent on.</li>
+    </ol>
+    <label>Business name</label><input id=name placeholder="e.g. Ade Stores, Bodija" maxlength=80>
+    <p><button id=go>Create wallet with passkey</button></p><div id=out class=msg></div>
+    <p class=muted style="font-size:.85rem">Already set up on this device? <a href=# id=back>Unlock with your passkey</a></p>
+  </div>`;
+  const go = $<HTMLButtonElement>("#go");
+  go.onclick = busy(go, $("#out"), async () => {
+    const name = $<HTMLInputElement>("#name").value.trim();
+    if (!name) throw new Error("Enter your business name");
+    const w = await client.createPasskeyWallet({ name: `Imprest · ${name}` });
+    admin = { wallet: { address: w.address }, signer: w.signer };
+    const biz = await api("/api/businesses", { method: "POST", body: JSON.stringify({ name, wallet: w.address }) });
+    store.token = biz.ownerToken;
+    store.wallet = w.address;
+    await render();
+  });
+  $("#back").onclick = async (e) => {
+    e.preventDefault();
+    await unlock();
+    store.wallet = admin!.wallet.address;
+    $("#out").textContent = store.token ? "Unlocked." : "This device doesn't have your owner link. Open Imprest on the device you set it up on.";
+    if (store.token) render();
+  };
+}
+
+async function fundAndActivateView(me: any) {
+  const usdt = await pub.readContract({ address: TOKENS.USDT, abi: erc20, functionName: "balanceOf", args: [me.business.wallet] });
+  const policy = me.business.policy ?? (await pub.readContract({ address: cfg.factory, abi: factoryAbi, functionName: "policyOf", args: [me.business.wallet] }));
+  const hasPolicy = !/^0x0+$/.test(policy);
+  app.innerHTML = `
+  <h1>${esc(me.business.name)}</h1>
+  <div class=card>
+    <ol class=steps>
+      <li class=done>Business wallet created: <span class=mono>${esc(me.business.wallet)}</span></li>
+      <li class="${usdt > 0n ? "done" : "now"}">Add USD₮ on Celo to that address (from MiniPay, an exchange, or the hackathon faucet). Balance: <b>${fromUnits(usdt).toFixed(2)} USD₮</b> <a href=# id=refresh>refresh</a></li>
+      <li class="${usdt > 0n ? "now" : ""}">Set your limits and switch the agent on.</li>
+    </ol>
+    <div class=row>
+      <div><label>Most the whole team can draw in a day (₦)</label><input id=floatCap type=number value=100000 min=1000></div>
+      <div><label>Most USD₮ the agent may convert in a day</label><input id=usdtCap type=number value=100 min=1></div>
+      <div><label>Ask me before paying more than (₦)</label><input id=approve type=number value=${me.business.approvalOver}></div>
+    </div>
+    <p><button id=go ${usdt > 0n ? "" : "disabled"}>${hasPolicy ? "Switch the agent on" : "Create limits and switch the agent on"}</button></p>
+    <div id=out class=msg></div>
+    <p class=muted style="font-size:.85rem">This creates your petty cash rules on Celo, lets them pay out cNGN from your wallet, and gives the agent a 30-day key that can only convert USD₮ (up to your daily cap) and pay staff through those rules. You can switch it off any time.</p>
+  </div>`;
+  $("#refresh").onclick = (e) => (e.preventDefault(), render());
+  const go = $<HTMLButtonElement>("#go");
+  go.onclick = busy(go, $("#out"), async () => {
+    const floatCap = Number($<HTMLInputElement>("#floatCap").value);
+    const usdtCap = Number($<HTMLInputElement>("#usdtCap").value);
+    await api("/api/me", { method: "PATCH", token: store.token, body: JSON.stringify({ approvalOver: Number($<HTMLInputElement>("#approve").value) }) });
+    let p = policy as Address;
+    if (!hasPolicy) {
+      await exec([{ to: cfg.factory, data: encodeFunctionData({ abi: factoryAbi, functionName: "create", args: [units(floatCap)] }) }]);
+      p = await pub.readContract({ address: cfg.factory, abi: factoryAbi, functionName: "policyOf", args: [me.business.wallet] });
+      // The policy, not the agent, pulls cNGN for payouts, within its own caps.
+      await exec([{ to: TOKENS.cNGN, data: encodeFunctionData({ abi: erc20, functionName: "approve", args: [p, 2n ** 255n] }) }]);
+    }
+    const a = await unlock();
+    const session = await client.grantSession({
+      wallet: a.wallet,
+      signer: a.signer,
+      sessionSigner: agentSigner(me.sessionKey),
+      permissions: agentPermissions(p, usdtCap),
+      expiry: Math.floor(Date.now() / 1000) + 30 * 86400,
+      feeToken: TOKENS.USDT,
+    });
+    if (session.status !== "granted") throw new Error("Granting the agent's key failed. Try again.");
+    await api("/api/me/session", { method: "POST", token: store.token, body: JSON.stringify({ session: serializeSession(session) }) });
+    await render();
+  });
+}
+
+// ------------------------------------------------------------------ dashboard
+
+async function dashboardView(me: any) {
+  const [usdt, cngn] = await Promise.all([TOKENS.USDT, TOKENS.cNGN].map((t) => pub.readContract({ address: t, abi: erc20, functionName: "balanceOf", args: [me.business.wallet] })));
+  const open = me.requests.filter((r: any) => r.status === "paid");
+  const month = new Date().toISOString().slice(0, 7);
+  app.innerHTML = `
+  <h1>${esc(me.business.name)}</h1>
+  <div class=kpis>
+    <div>USD₮ float<b>${fromUnits(usdt).toFixed(2)}</b></div>
+    <div>cNGN ready<b>${naira(fromUnits(cngn))}</b></div>
+    <div>Open advances<b>${open.length}</b>${naira(open.reduce((s: number, r: any) => s + r.amount, 0))}</div>
+    <div>Agent<b style="color:${me.business.live ? "var(--accent)" : "var(--bad)"}">${me.business.live ? "On" : "Off"}</b></div>
+  </div>
+  <div class=card>
+    <h2>Get approvals on Telegram</h2>
+    <p class=muted>Open this once on your phone so the agent can ask you before large payments and tell you about every payment.</p>
+    <a class=btn href="${esc(me.business.ownerLink)}" target=_blank>Connect my Telegram</a>
+    <a class="btn ghost" href="/report/${esc(store.token)}/${month}" target=_blank>This month's petty cash book</a>
+  </div>
+  <div class=card>
+    <h2>Staff</h2>
+    <table><thead><tr><th>Name</th><th>Wallet</th><th>Per request</th><th>Per day</th><th>Telegram</th><th></th></tr></thead><tbody>
+    ${me.staff
+      .filter((s: any) => s.active)
+      .map(
+        (s: any) => `<tr><td>${esc(s.name)}</td><td class=mono>${short(s.wallet)}</td><td>${naira(s.per_request)}</td><td>${naira(s.daily)}</td>
+        <td>${s.linked ? "linked" : `<a href="${esc(s.inviteLink)}" target=_blank>invite link</a> · <a href="${esc(s.webLink)}" target=_blank>web</a>`}</td>
+        <td><button class=danger data-remove="${s.id}" data-wallet="${esc(s.wallet)}">Remove</button></td></tr>`,
+      )
+      .join("") || `<tr><td colspan=6 class=muted>No staff yet.</td></tr>`}
+    </tbody></table>
+    <h2 style="margin-top:1.2rem">Add someone</h2>
+    <div class=row>
+      <div><label>Name</label><input id=sName placeholder="Tunde"></div>
+      <div><label>Their Celo wallet (MiniPay address)</label><input id=sWallet placeholder="0x…"></div>
+      <div><label>Max per request (₦)</label><input id=sPer type=number value=10000></div>
+      <div><label>Max per day (₦)</label><input id=sDay type=number value=20000></div>
+    </div>
+    <p><button id=add>Add and set their limits on Celo</button></p><div id=addOut class=msg></div>
+  </div>
+  <div class=card>
+    <h2>Recent requests</h2>
+    <table><thead><tr><th>When</th><th>Who</th><th>For</th><th>Amount</th><th>Status</th><th>Onchain</th></tr></thead><tbody>
+    ${me.requests
+      .map(
+        (r: any) => `<tr><td>${new Date(r.created_at * 1000).toLocaleString("en-NG", { dateStyle: "short", timeStyle: "short" })}</td><td>${esc(r.staff_name)}</td>
+        <td>${esc(r.purpose)} <span class=muted>(${esc(r.category)})</span></td><td>${naira(r.amount)}${r.receipt_amount != null ? `<br><span class=muted>receipt ${naira(r.receipt_amount)}</span>` : ""}</td>
+        <td><span class="pill ${esc(r.status)}">${esc(r.status.replace("_", " "))}</span></td>
+        <td>${txLink(r.pay_tx, "paid")} ${txLink(r.retire_tx, "retired")} ${r.receipt_path ? `<a href="/receipt/${esc(store.token)}/${r.id}" target=_blank>receipt</a>` : ""}</td></tr>`,
+      )
+      .join("") || `<tr><td colspan=6 class=muted>Nothing yet.</td></tr>`}
+    </tbody></table>
+  </div>
+  <div class=card>
+    <h2>Switch the agent off</h2>
+    <p class=muted>Revokes the agent's key on Celo in one transaction. It can't convert or pay anything after this. Your money stays in your wallet.</p>
+    <button class=danger id=revoke ${me.business.live ? "" : "disabled"}>Revoke the agent now</button><div id=revOut class=msg></div>
+  </div>`;
+
+  const add = $<HTMLButtonElement>("#add");
+  add.onclick = busy(add, $("#addOut"), async () => {
+    const body = {
+      name: $<HTMLInputElement>("#sName").value,
+      wallet: $<HTMLInputElement>("#sWallet").value.trim(),
+      perRequest: Number($<HTMLInputElement>("#sPer").value),
+      daily: Number($<HTMLInputElement>("#sDay").value),
+      maxOpen: 1,
+    };
+    await api("/api/me/staff", { method: "POST", token: store.token, body: JSON.stringify(body) });
+    await exec([{ to: me.business.policy, data: encodeFunctionData({ abi: policyAbi, functionName: "setStaff", args: [getAddress(body.wallet), units(body.perRequest), units(body.daily), body.maxOpen] }) }]);
+    await render();
+  });
+  document.querySelectorAll<HTMLButtonElement>("[data-remove]").forEach((b) => {
+    b.onclick = busy(b, $("#addOut"), async () => {
+      await exec([{ to: me.business.policy, data: encodeFunctionData({ abi: policyAbi, functionName: "removeStaff", args: [b.dataset.wallet as Address] }) }]);
+      await api(`/api/me/staff/${b.dataset.remove}`, { method: "DELETE", token: store.token });
+      await render();
+    });
+  });
+  const rev = $<HTMLButtonElement>("#revoke");
+  rev.onclick = busy(rev, $("#revOut"), async () => {
+    const a = await unlock();
+    const stored = await api("/api/me/session-json", { token: store.token });
+    const session = deserializeSession(stored, agentSigner(me.sessionKey));
+    await client.revokeSession({ wallet: a.wallet, signer: a.signer, session });
+    await api("/api/me/revoked", { method: "POST", token: store.token });
+    await render();
+  });
+}
+
+async function render() {
+  cfg ??= await api("/config.json");
+  if (!store.token) return setupView();
+  const me = await api("/api/me", { token: store.token });
+  if (!me.business.live) return fundAndActivateView(me);
+  return dashboardView(me);
+}
+
+render().catch((e) => (app.innerHTML = `<p class="msg bad">${esc(e.message)}</p>`));
