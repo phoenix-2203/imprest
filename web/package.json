@@ -7,7 +7,11 @@
     "build": "vite build"
   },
   "devDependencies": {
-    "typescript": "^7.0.2",
+    "typescript": "^5.9.3",
     "vite": "^8.4.0"
+  },
+  "dependencies": {
+    "@altananetwork/sdk": "^1.2.0",
+    "viem": "^2.58.8"
   }
 }
