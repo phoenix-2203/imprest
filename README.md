@@ -20,6 +20,10 @@ Every transaction carries an ERC-8021 tag `altana,imprest,celo_9bf0687adf2f` (Al
 
 Altana bounds the dollars (session spend cap on USD₮ conversions). `ImprestPolicy` bounds the people (cNGN payouts go through the contract's caps). Neither alone is enough: Altana caps only what it sees inside `execute`, and a contract alone can't limit what an agent converts.
 
+## Deployed (Celo mainnet)
+
+- ImprestFactory: [`0x7e8DEA3FF18Cb2c267Fca6f0814DC2c55F1A25FC`](https://celoscan.io/address/0x7e8DEA3FF18Cb2c267Fca6f0814DC2c55F1A25FC), bound to cNGN
+
 ## Repo
 
 ```
