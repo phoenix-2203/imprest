@@ -1,0 +1,194 @@
+import { Hono, type Context } from "hono";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { getAddress, isAddress, type Address } from "viem";
+import { ask, retire, type Deps } from "./engine.js";
+import { buildBook, bookCsv, bookHtml } from "./report.js";
+import { token, now, type Business, type Staff } from "./db.js";
+import { fromUnits } from "./chain.js";
+
+export type ApiDeps = {
+  engine: Deps;
+  botUsername: string;
+  dataDir: string;
+  /** Session key the agent holds for this wallet (public half only). */
+  sessionKey(wallet: Address): { address: Address; publicKey: string };
+  /** Reads factory.policyOf(wallet) on chain. */
+  policyOf(wallet: Address): Promise<Address>;
+};
+
+const MONTH = /^\d{4}-\d{2}$/;
+
+export function makeApi(d: ApiDeps): Hono {
+  const db = d.engine.db;
+  const app = new Hono();
+  const tg = (start: string) => `https://t.me/${d.botUsername}?start=${start}`;
+
+  const owner = (c: Context): Business | undefined => {
+    const t = c.req.header("x-owner-token");
+    return t ? (db.prepare("SELECT * FROM businesses WHERE owner_token = ?").get(t) as Business | undefined) : undefined;
+  };
+  const staffByInvite = (invite: string) =>
+    db.prepare("SELECT * FROM staff WHERE invite_token = ? AND active = 1").get(invite) as Staff | undefined;
+
+  // ------------------------------------------------------------ owner setup
+
+  app.post("/api/businesses", async (c) => {
+    const body = await c.req.json<{ name?: string; wallet?: string }>();
+    const name = (body.name ?? "").trim().slice(0, 80);
+    if (!name || !body.wallet || !isAddress(body.wallet)) return c.json({ error: "name and a wallet address are required" }, 400);
+    const wallet = getAddress(body.wallet);
+    const existing = db.prepare("SELECT id FROM businesses WHERE wallet = ?").get(wallet);
+    if (existing) return c.json({ error: "this wallet already runs a business here" }, 409);
+    const ownerToken = token();
+    const info = db.prepare("INSERT INTO businesses (name, wallet, owner_token, created_at) VALUES (?, ?, ?, ?)").run(name, wallet, ownerToken, now());
+    return c.json({ id: Number(info.lastInsertRowid), ownerToken, ownerLink: tg(`o_${ownerToken}`), sessionKey: d.sessionKey(wallet) });
+  });
+
+  /** After the owner's browser created the policy and granted the session, it hands both over. */
+  app.post("/api/me/session", async (c) => {
+    const b = owner(c);
+    if (!b) return c.json({ error: "unknown owner" }, 401);
+    const body = await c.req.json<{ session?: any }>();
+    const s = body.session;
+    if (!s || getAddress(s.walletAddress ?? "0x0000000000000000000000000000000000000000") !== getAddress(b.wallet))
+      return c.json({ error: "session is for a different wallet" }, 400);
+    if (String(s.publicKey).toLowerCase() !== d.sessionKey(b.wallet as Address).publicKey.toLowerCase())
+      return c.json({ error: "session was granted to a different key" }, 400);
+    const policy = await d.policyOf(b.wallet as Address);
+    if (/^0x0+$/.test(policy)) return c.json({ error: "no policy created for this wallet yet" }, 400);
+    db.prepare("UPDATE businesses SET session_json = ?, policy = ? WHERE id = ?").run(JSON.stringify(s), getAddress(policy), b.id);
+    return c.json({ ok: true, policy });
+  });
+
+  app.post("/api/me/revoked", (c) => {
+    const b = owner(c);
+    if (!b) return c.json({ error: "unknown owner" }, 401);
+    db.prepare("UPDATE businesses SET session_json = NULL WHERE id = ?").run(b.id);
+    return c.json({ ok: true });
+  });
+
+  app.patch("/api/me", async (c) => {
+    const b = owner(c);
+    if (!b) return c.json({ error: "unknown owner" }, 401);
+    const body = await c.req.json<{ approvalOver?: number }>();
+    if (typeof body.approvalOver === "number" && body.approvalOver >= 0) db.prepare("UPDATE businesses SET approval_over = ? WHERE id = ?").run(body.approvalOver, b.id);
+    return c.json({ ok: true });
+  });
+
+  app.get("/api/me", (c) => {
+    const b = owner(c);
+    if (!b) return c.json({ error: "unknown owner" }, 401);
+    const staff = db.prepare("SELECT id, name, wallet, per_request, daily, max_open, active, tg_id IS NOT NULL AS linked, invite_token FROM staff WHERE business_id = ?").all(b.id) as any[];
+    const requests = db
+      .prepare("SELECT r.*, s.name AS staff_name FROM requests r JOIN staff s ON s.id = r.staff_id WHERE r.business_id = ? ORDER BY r.created_at DESC LIMIT 50")
+      .all(b.id);
+    return c.json({
+      business: { id: b.id, name: b.name, wallet: b.wallet, policy: b.policy, approvalOver: b.approval_over, live: !!b.session_json, ownerLink: tg(`o_${b.owner_token}`) },
+      sessionKey: d.sessionKey(b.wallet as Address),
+      staff: staff.map((s) => ({ ...s, inviteLink: tg(`s_${s.invite_token}`), webLink: `/staff.html#${s.invite_token}`, invite_token: undefined })),
+      requests,
+    });
+  });
+
+  /** Registers staff here; the owner's browser writes the same limits on chain with setStaff. */
+  app.post("/api/me/staff", async (c) => {
+    const b = owner(c);
+    if (!b) return c.json({ error: "unknown owner" }, 401);
+    const body = await c.req.json<{ name?: string; wallet?: string; perRequest?: number; daily?: number; maxOpen?: number }>();
+    const name = (body.name ?? "").trim().slice(0, 60);
+    if (!name || !body.wallet || !isAddress(body.wallet)) return c.json({ error: "name and wallet are required" }, 400);
+    const perRequest = Number(body.perRequest), daily = Number(body.daily), maxOpen = Math.max(1, Number(body.maxOpen ?? 1));
+    if (!(perRequest > 0) || !(daily >= perRequest)) return c.json({ error: "limits must be positive and daily ≥ per request" }, 400);
+    const invite = token(12);
+    db.prepare(
+      `INSERT INTO staff (business_id, name, wallet, per_request, daily, max_open, invite_token) VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (business_id, wallet) DO UPDATE SET name = excluded.name, per_request = excluded.per_request, daily = excluded.daily, max_open = excluded.max_open, active = 1`,
+    ).run(b.id, name, getAddress(body.wallet), perRequest, daily, maxOpen, invite);
+    const s = db.prepare("SELECT * FROM staff WHERE business_id = ? AND wallet = ?").get(b.id, getAddress(body.wallet)) as Staff;
+    return c.json({ id: s.id, inviteLink: tg(`s_${s.invite_token}`), webLink: `/staff.html#${s.invite_token}` });
+  });
+
+  app.delete("/api/me/staff/:id", (c) => {
+    const b = owner(c);
+    if (!b) return c.json({ error: "unknown owner" }, 401);
+    db.prepare("UPDATE staff SET active = 0 WHERE id = ? AND business_id = ?").run(Number(c.req.param("id")), b.id);
+    return c.json({ ok: true });
+  });
+
+  // ------------------------------------------------------------ staff web page
+
+  app.get("/api/staff/:invite", async (c) => {
+    const s = staffByInvite(c.req.param("invite"));
+    if (!s) return c.json({ error: "unknown invite" }, 404);
+    const b = db.prepare("SELECT * FROM businesses WHERE id = ?").get(s.business_id) as Business;
+    const open = db.prepare("SELECT id, amount, purpose, paid_at, pay_tx FROM requests WHERE staff_id = ? AND status = 'paid'").all(s.id);
+    let left: number | null = null;
+    if (b.policy) {
+      const l = await d.engine.readLimits(b.policy as Address, s.wallet as Address).catch(() => null);
+      if (l) left = fromUnits(l.dailyLeft);
+    }
+    return c.json({ name: s.name, business: b.name, perRequest: s.per_request, daily: s.daily, leftToday: left, open });
+  });
+
+  app.post("/api/staff/:invite/ask", async (c) => {
+    const s = staffByInvite(c.req.param("invite"));
+    if (!s) return c.json({ error: "unknown invite" }, 404);
+    const { text } = await c.req.json<{ text?: string }>();
+    const out = await ask(d.engine, s.id, String(text ?? "").slice(0, 200));
+    return c.json({ ok: out.ok, message: out.message, status: out.request?.status, tx: out.request?.pay_tx });
+  });
+
+  app.post("/api/staff/:invite/receipt", async (c) => {
+    const s = staffByInvite(c.req.param("invite"));
+    if (!s) return c.json({ error: "unknown invite" }, 404);
+    const form = await c.req.formData();
+    const file = form.get("photo");
+    const amount = Number(form.get("amount"));
+    if (!(file instanceof File) || !(amount > 0)) return c.json({ error: "a photo and the amount are required" }, 400);
+    if (file.size > 8_000_000) return c.json({ error: "photo too large" }, 413);
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const dir = path.join(d.dataDir, "receipts");
+    mkdirSync(dir, { recursive: true });
+    const p = path.join(dir, `web-${s.id}-${Date.now()}.jpg`);
+    writeFileSync(p, bytes);
+    const out = await retire(d.engine, s.id, bytes, amount, p);
+    return c.json({ ok: out.ok, message: out.message, tx: out.request?.retire_tx });
+  });
+
+  // ------------------------------------------------------------ public proof + reports
+
+  app.get("/api/proof", (c) => {
+    const rows = db
+      .prepare("SELECT t.hash, t.kind, t.detail, t.counterparty, t.team, t.created_at, b.name AS business FROM txlog t LEFT JOIN businesses b ON b.id = t.business_id ORDER BY t.created_at DESC LIMIT 500")
+      .all() as any[];
+    const businesses = db.prepare("SELECT COUNT(*) AS n FROM businesses WHERE session_json IS NOT NULL").get() as { n: number };
+    const paidStaff = db.prepare("SELECT COUNT(DISTINCT counterparty) AS n FROM txlog WHERE kind = 'disburse' AND team = 0").get() as { n: number };
+    return c.json({ businesses: businesses.n, staffPaid: paidStaff.n, transactions: rows });
+  });
+
+  app.get("/report/:token/:month", (c) => {
+    const b = db.prepare("SELECT * FROM businesses WHERE owner_token = ?").get(c.req.param("token")) as Business | undefined;
+    const raw = c.req.param("month");
+    const csv = raw.endsWith(".csv");
+    const month = csv ? raw.slice(0, -4) : raw;
+    if (!b || !MONTH.test(month)) return c.text("Not found", 404);
+    const book = buildBook(db, b, month);
+    if (csv) {
+      c.header("Content-Type", "text/csv; charset=utf-8");
+      c.header("Content-Disposition", `attachment; filename="imprest-${month}.csv"`);
+      return c.body(bookCsv(book));
+    }
+    return c.html(bookHtml(book, `/report/${c.req.param("token")}/${month}.csv`));
+  });
+
+  app.get("/receipt/:token/:id", (c) => {
+    const b = db.prepare("SELECT * FROM businesses WHERE owner_token = ?").get(c.req.param("token")) as Business | undefined;
+    const r = b && (db.prepare("SELECT receipt_path FROM requests WHERE id = ? AND business_id = ?").get(Number(c.req.param("id")), b.id) as { receipt_path: string } | undefined);
+    if (!r?.receipt_path || !existsSync(r.receipt_path)) return c.text("Not found", 404);
+    c.header("Content-Type", "image/jpeg");
+    return c.body(readFileSync(r.receipt_path));
+  });
+
+  return app;
+}
