@@ -10,13 +10,13 @@ const N = (n: number) => BigInt(n) * 1_000_000n;
 
 function world(opts: { balance?: bigint; open?: number } = {}) {
   const db = openDb("/tmp", ":memory:");
-  db.prepare("INSERT INTO businesses (name, wallet, policy, session_json, approval_over, join_code, created_at) VALUES (?, ?, ?, '{}', 10000, 'ADE1', ?)").run(
+  db.prepare("INSERT INTO businesses (name, wallet, policy, session_json, approval_over, owner_token, created_at) VALUES (?, ?, ?, '{}', 10000, 'ADE1', ?)").run(
     "Ade Stores",
     "0x00000000000000000000000000000000000000b1",
     "0x00000000000000000000000000000000000000c1",
     now(),
   );
-  db.prepare("INSERT INTO staff (business_id, name, tg_id, wallet, per_request, daily) VALUES (1, 'Tunde', '42', '0x00000000000000000000000000000000000000a1', 20000, 30000)").run();
+  db.prepare("INSERT INTO staff (business_id, name, tg_id, wallet, per_request, daily, invite_token) VALUES (1, 'Tunde', '42', '0x00000000000000000000000000000000000000a1', 20000, 30000, 'inv1')").run();
   const batches: Call[][] = [];
   let balance = opts.balance ?? N(100_000);
   let tx = 0;

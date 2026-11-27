@@ -10,7 +10,7 @@ export type Business = {
   policy: string | null;
   session_json: string | null; // serializeSession() output, no secret inside
   approval_over: number; // requests above this (naira) need the owner's yes
-  join_code: string; // staff use it to link their Telegram to the business
+  owner_token: string; // secret the owner's browser and Telegram link use
   created_at: number;
 };
 
@@ -24,6 +24,7 @@ export type Staff = {
   daily: number;
   max_open: number;
   active: number;
+  invite_token: string; // one-time Telegram link for this staff member
 };
 
 export type RequestStatus = "pending_approval" | "approved" | "paid" | "retired" | "rejected" | "failed";
@@ -59,7 +60,7 @@ CREATE TABLE IF NOT EXISTS businesses (
   policy TEXT,
   session_json TEXT,
   approval_over REAL NOT NULL DEFAULT 10000,
-  join_code TEXT NOT NULL UNIQUE,
+  owner_token TEXT NOT NULL UNIQUE,
   created_at INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS staff (
@@ -72,6 +73,7 @@ CREATE TABLE IF NOT EXISTS staff (
   daily REAL NOT NULL,
   max_open INTEGER NOT NULL DEFAULT 1,
   active INTEGER NOT NULL DEFAULT 1,
+  invite_token TEXT NOT NULL UNIQUE,
   UNIQUE (business_id, wallet)
 );
 CREATE TABLE IF NOT EXISTS requests (
@@ -115,3 +117,8 @@ export function openDb(dataDir: string, file = "imprest.db"): DatabaseSync {
 }
 
 export const now = () => Math.floor(Date.now() / 1000);
+
+/** Unguessable token for owner and staff links. */
+export function token(bytes = 18): string {
+  return Buffer.from(crypto.getRandomValues(new Uint8Array(bytes))).toString("base64url");
+}
