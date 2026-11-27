@@ -3,6 +3,12 @@
   "private": true,
   "description": "Petty cash for small businesses: staff ask on Telegram, an agent pays them in cNGN from a dollar float, every naira retired against a receipt, all onchain on Celo.",
   "license": "MIT",
-  "workspaces": ["contracts", "agent"],
-  "engines": { "node": ">=22.13" }
+  "workspaces": [
+    "contracts",
+    "agent",
+    "web"
+  ],
+  "engines": {
+    "node": ">=22.13"
+  }
 }
