@@ -123,7 +123,7 @@ export function makeBot(deps: Deps): Bot {
 
   async function doRetire(ctx: Context, s: Staff, saved: { file: string; bytes: Uint8Array }, amount: number) {
     const out = await retire(deps, s.id, saved.bytes, amount, saved.file);
-    await ctx.reply(out.message);
+    await ctx.reply(out.message + (out.request?.retire_tx ? `\n${tx(out.request.retire_tx)}` : ""), { link_preview_options: { is_disabled: true } });
     await afterOutcome(out.request, out);
   }
 
