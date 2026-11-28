@@ -10,7 +10,7 @@ export const TEXTILE_REACTOR = "0xa9AA0a64769cBed4d3B1Ceb4Df01CdE915C235b3" as A
 export const ATTRIBUTION = ["imprest", "celo_9bf0687adf2f"];
 
 export const pub = createPublicClient({ chain: celo, transport: http("https://forno.celo.org") });
-export const erc20 = parseAbi(["function balanceOf(address) view returns (uint256)", "function approve(address,uint256) returns (bool)"]);
+export const erc20 = parseAbi(["function balanceOf(address) view returns (uint256)", "function allowance(address,address) view returns (uint256)", "function approve(address,uint256) returns (bool)"]);
 export const factoryAbi = parseAbi(["function create(uint128) returns (address)", "function policyOf(address) view returns (address)"]);
 export const policyAbi = parseAbi([
   "function setStaff(address who, uint128 perRequestCap, uint128 dailyCap, uint32 maxOpen)",

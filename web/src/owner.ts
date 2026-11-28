@@ -135,7 +135,11 @@ async function fundAndActivateView(me: any) {
     if (!hasPolicy) {
       await exec([{ to: cfg.factory, data: encodeFunctionData({ abi: factoryAbi, functionName: "create", args: [units(floatCap)] }) }]);
       p = await pub.readContract({ address: cfg.factory, abi: factoryAbi, functionName: "policyOf", args: [me.business.wallet] });
-      // The policy, not the agent, pulls cNGN for payouts, within its own caps.
+    }
+    // The policy, not the agent, pulls cNGN for payouts, within its own caps. Checked every time,
+    // so a retry after a half-finished setup still approves.
+    const allowance = await pub.readContract({ address: TOKENS.cNGN, abi: erc20, functionName: "allowance", args: [me.business.wallet, p] });
+    if (allowance < 2n ** 200n) {
       await exec([{ to: TOKENS.cNGN, data: encodeFunctionData({ abi: erc20, functionName: "approve", args: [p, 2n ** 255n] }) }]);
     }
     const a = await unlock();
