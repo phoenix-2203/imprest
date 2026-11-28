@@ -184,7 +184,8 @@ async function dashboardView(me: any) {
       .filter((s: any) => s.active)
       .map(
         (s: any) => `<tr><td>${esc(s.name)}</td><td class=mono>${short(s.wallet)}</td><td>${naira(s.per_request)}</td><td>${naira(s.daily)}</td>
-        <td>${s.linked ? "linked" : `<a href="${esc(s.inviteLink)}" target=_blank>invite link</a> · <a href="${esc(s.webLink)}" target=_blank>web</a>`}</td>
+        <td>${s.linked ? "linked · " : ""}<button class=ghost data-copy="${esc(s.inviteLink)}">Copy Telegram invite</button>
+          <button class=ghost data-copy="${esc(location.origin + s.webLink)}">Copy web link</button></td>
         <td><button class=danger data-remove="${s.id}" data-wallet="${esc(s.wallet)}">Remove</button></td></tr>`,
       )
       .join("") || `<tr><td colspan=6 class=muted>No staff yet.</td></tr>`}
@@ -217,6 +218,14 @@ async function dashboardView(me: any) {
     <button class=danger id=revoke ${me.business.live ? "" : "disabled"}>Revoke the agent now</button><div id=revOut class=msg></div>
   </div>`;
 
+  document.querySelectorAll<HTMLButtonElement>("[data-copy]").forEach((b) => {
+    b.onclick = async () => {
+      const label = b.textContent;
+      await navigator.clipboard.writeText(b.dataset.copy!);
+      b.textContent = "Copied";
+      setTimeout(() => (b.textContent = label), 1500);
+    };
+  });
   const add = $<HTMLButtonElement>("#add");
   add.onclick = busy(add, $("#addOut"), async () => {
     const body = {
