@@ -14,6 +14,8 @@ export type Deps = {
   reportSwap(q: FirmQuote, tx: Hex): Promise<void>;
   run(business: Business, calls: Call[]): Promise<Hex>;
   bufferNaira: number;
+  /** Our own test businesses: their transactions are labelled team and never counted as users. */
+  isTeam?: (businessWallet: string) => boolean;
 };
 
 export type Outcome = { ok: boolean; message: string; request?: PettyRequest };
@@ -23,9 +25,10 @@ const getStaff = (d: Deps, id: number) => d.db.prepare("SELECT * FROM staff WHER
 export const getRequest = (d: Deps, id: number) => d.db.prepare("SELECT * FROM requests WHERE id = ?").get(id) as PettyRequest | undefined;
 
 function logTx(d: Deps, hash: Hex, businessId: number, kind: string, detail: string, counterparty: string | null) {
+  const team = d.isTeam?.(getBusiness(d, businessId).wallet) ? 1 : 0;
   d.db
-    .prepare("INSERT OR IGNORE INTO txlog (hash, business_id, kind, detail, counterparty, created_at) VALUES (?, ?, ?, ?, ?, ?)")
-    .run(hash, businessId, kind, detail, counterparty, now());
+    .prepare("INSERT OR IGNORE INTO txlog (hash, business_id, kind, detail, counterparty, team, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+    .run(hash, businessId, kind, detail, counterparty, team, now());
 }
 
 /** A staff member asks. Returns what to tell them; pays straight away when no approval is needed. */

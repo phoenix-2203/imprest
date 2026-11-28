@@ -11,6 +11,7 @@ export function liveDeps(db: DatabaseSync): Deps {
   return {
     db,
     bufferNaira: config.minCngnBuffer,
+    isTeam: (wallet) => config.teamWallets.includes(wallet.toLowerCase()),
     async readLimits(policy: Address, staff: Address) {
       const [s, left] = await Promise.all([
         publicClient.readContract({ address: policy, abi: policyAbi, functionName: "staff", args: [staff] }),

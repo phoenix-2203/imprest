@@ -33,4 +33,6 @@ export const config = {
   secretsDir: opt("SECRETS_DIR", "./secrets"),
   /** Keep this many naira of cNGN ready in the float before converting more from USD₮. */
   minCngnBuffer: Number(opt("MIN_CNGN_BUFFER", "20000")),
+  /** Business wallets that are our own tests (comma separated); shown as "team" on the proof page. */
+  teamWallets: opt("TEAM_WALLETS").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean),
 };
