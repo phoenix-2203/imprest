@@ -1,10 +1,11 @@
 import { Bot, InlineKeyboard, type Context } from "grammy";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync, readFileSync } from "node:fs";
 import path from "node:path";
 import type { Address } from "viem";
 import { config } from "./config.js";
 import { erc20Abi, fromUnits, publicClient, TOKENS } from "./chain.js";
-import { ask, decide, retire, getRequest, type Deps, type Outcome } from "./engine.js";
+import { ask, decide, submitReceipt, decideReceipt, getRequest, type Deps, type Outcome } from "./engine.js";
+import { InputFile } from "grammy";
 import { fmt } from "./rules.js";
 import type { Business, PettyRequest, Staff } from "./db.js";
 
@@ -13,7 +14,6 @@ const tx = (h?: string | null) => (h ? `https://celoscan.io/tx/${h}` : "");
 export function makeBot(deps: Deps): Bot {
   const db = deps.db;
   const bot = new Bot(config.telegramToken());
-  const awaitingAmount = new Map<string, { file: string; bytes: Uint8Array }>(); // tg id -> receipt photo waiting for its amount
 
   const staffOf = (ctx: Context) =>
     db.prepare("SELECT * FROM staff WHERE tg_id = ? AND active = 1").get(String(ctx.from?.id)) as Staff | undefined;
@@ -38,6 +38,12 @@ export function makeBot(deps: Deps): Bot {
       await tellOwner(b, `Paid ${s.name} ₦${fmt(r.amount)} for ${r.purpose}.\n${tx(r.pay_tx)}${r.convert_tx ? `\nTopped up cNGN from USD₮ first: ${tx(r.convert_tx)}` : ""}`);
     } else if (r.status === "failed") {
       await tellOwner(b, `Couldn't pay ${s.name} ₦${fmt(r.amount)} for ${r.purpose}: ${r.note ?? "unknown error"}`);
+    } else if (r.status === "review") {
+      const kb = new InlineKeyboard().text(`Accept ₦${fmt(r.receipt_amount ?? 0)}`, `rcpt:${r.id}:y`).text("Reject", `rcpt:${r.id}:n`);
+      const caption = `${s.name}'s receipt for the ₦${fmt(r.amount)} ${r.purpose} advance needs you: ${r.review_reason ?? ""}${r.receipt_amount != null ? `\nThey say it was ₦${fmt(r.receipt_amount)}.` : ""}`;
+      if (b.owner_tg_id && r.receipt_path) {
+        await bot.api.sendPhoto(b.owner_tg_id, new InputFile(readFileSync(r.receipt_path)), { caption, reply_markup: r.receipt_amount != null ? kb : undefined }).catch(() => tellOwner(b, caption, kb));
+      } else await tellOwner(b, caption, kb);
     } else if (r.status === "retired") {
       const change = r.amount - (r.receipt_amount ?? 0);
       await tellOwner(b, `${s.name} retired ₦${fmt(r.amount)} with a receipt for ₦${fmt(r.receipt_amount ?? 0)}${change > 0 ? `; ₦${fmt(change)} change to come back` : ""}.\n${tx(r.retire_tx)}`);
@@ -61,7 +67,7 @@ export function makeBot(deps: Deps): Bot {
       db.prepare("UPDATE staff SET tg_id = ? WHERE id = ?").run(me, s.id);
       const b = business(s.business_id);
       return ctx.reply(
-        `Hi ${s.name}, you're on ${b.name}'s petty cash. Up to ₦${fmt(s.per_request)} per request, ₦${fmt(s.daily)} a day.\n\nJust type what you need, e.g. "8000 diesel for generator". I'll send cNGN to your wallet.\nAfter spending, send a photo of the receipt with the amount as the caption, e.g. "7500".\n\n/limits shows what you have left today.`,
+        `Hi ${s.name}, you're on ${b.name}'s petty cash. Up to ₦${fmt(s.per_request)} per request, ₦${fmt(s.daily)} a day.\n\nJust type what you need, e.g. "8000 diesel for generator". I'll send cNGN to your wallet.\nAfter spending, send a photo of the receipt. I read the amount myself (add it as a caption if you like, and I'll check it matches).\n\n/limits shows what you have left today.`,
       );
     }
     return ctx.reply("Imprest runs petty cash for small businesses. Ask your employer for your invite link.");
@@ -109,6 +115,22 @@ export function makeBot(deps: Deps): Bot {
     await afterOutcome(out.request, out);
   });
 
+  bot.callbackQuery(/^rcpt:(\d+):(y|n)$/, async (ctx) => {
+    const id = Number(ctx.match[1]);
+    const r = getRequest(deps, id);
+    const b = r && business(r.business_id);
+    if (!r || !b || b.owner_tg_id !== String(ctx.from.id)) return ctx.answerCallbackQuery({ text: "Not yours to decide." });
+    await ctx.answerCallbackQuery({ text: ctx.match[2] === "y" ? "Retiring…" : "Rejected" });
+    await ctx.editMessageReplyMarkup().catch(() => {});
+    const out = await decideReceipt(deps, id, ctx.match[2] === "y");
+    const s = staffById(r.staff_id);
+    if (s.tg_id)
+      await bot.api
+        .sendMessage(s.tg_id, ctx.match[2] === "y" ? `The owner accepted your receipt. ${out.message}` : `The owner rejected your receipt for ₦${fmt(r.amount)} ${r.purpose}. Send the right one.`)
+        .catch(() => {});
+    await afterOutcome(out.request, out);
+  });
+
   async function saveReceipt(ctx: Context): Promise<{ file: string; bytes: Uint8Array }> {
     const photo = ctx.message!.photo!.at(-1)!;
     const f = await ctx.api.getFile(photo.file_id);
@@ -121,9 +143,10 @@ export function makeBot(deps: Deps): Bot {
     return { file, bytes };
   }
 
-  async function doRetire(ctx: Context, s: Staff, saved: { file: string; bytes: Uint8Array }, amount: number) {
-    const out = await retire(deps, s.id, saved.bytes, amount, saved.file);
-    await ctx.reply(out.message + (out.request?.retire_tx ? `\n${tx(out.request.retire_tx)}` : ""), { link_preview_options: { is_disabled: true } });
+  async function doReceipt(ctx: Context, s: Staff, saved: { file: string; bytes: Uint8Array }, claimed: number | null) {
+    await ctx.replyWithChatAction("typing");
+    const out = await submitReceipt(deps, s.id, saved.bytes, saved.file, claimed);
+    await ctx.reply(out.message + (out.request?.retire_tx && out.request.status === "retired" ? `\n${tx(out.request.retire_tx)}` : ""), { link_preview_options: { is_disabled: true } });
     await afterOutcome(out.request, out);
   }
 
@@ -131,21 +154,14 @@ export function makeBot(deps: Deps): Bot {
     const s = staffOf(ctx);
     if (!s) return ctx.reply("You're not on a petty cash list yet.");
     const saved = await saveReceipt(ctx);
-    const amount = Number((ctx.message.caption ?? "").replace(/[₦,\s]/g, ""));
-    if (amount > 0) return doRetire(ctx, s, saved, amount);
-    awaitingAmount.set(String(ctx.from.id), saved);
-    return ctx.reply("Got the receipt. How much does it show? Reply with just the number, e.g. 7500.");
+    const n = Number((ctx.message.caption ?? "").replace(/[₦,\s]/g, ""));
+    await ctx.reply("Reading your receipt…");
+    return doReceipt(ctx, s, saved, n > 0 ? n : null);
   });
 
   bot.on("message:text", async (ctx) => {
     const s = staffOf(ctx);
     if (!s) return ctx.reply("You're not on a petty cash list yet. Ask your employer for your invite link.");
-    const pending = awaitingAmount.get(String(ctx.from.id));
-    const n = Number(ctx.message.text.replace(/[₦,\s]/g, ""));
-    if (pending && n > 0) {
-      awaitingAmount.delete(String(ctx.from.id));
-      return doRetire(ctx, s, pending, n);
-    }
     await ctx.replyWithChatAction("typing");
     const out = await ask(deps, s.id, ctx.message.text);
     await ctx.reply(out.message + (out.request?.pay_tx ? `\n${tx(out.request.pay_tx)}` : ""), { link_preview_options: { is_disabled: true } });
