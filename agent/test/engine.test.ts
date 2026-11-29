@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { decodeFunctionData, type Hex } from "viem";
 import { openDb, now } from "../src/db.js";
-import { ask, decide, retire, submitReceipt, decideReceipt, plainReason, type Deps } from "../src/engine.js";
+import { ask, decide, retire, submitReceipt, decideReceipt, plainReason, retireWithTx, type Deps } from "../src/engine.js";
 import { policyAbi, TEXTILE_REACTOR } from "../src/chain.js";
 import type { Call } from "../src/textile.js";
 
@@ -153,4 +153,24 @@ test("a request below Textile's minimum swap buys the minimum and pays", async (
   assert.equal(out.request?.status, "paid");
   assert.deepEqual(wanted, [200_000_000n, 1441028000n]);
   assert.equal(batches.length, 2);
+});
+
+test("retire with a cNGN transaction: onchain proof, used once", async () => {
+  const { deps } = world();
+  const staffW = "0x00000000000000000000000000000000000000a1", vendor = "0x00000000000000000000000000000000000000ee";
+  deps.readTransfers = async () => ({ ok: true, time: Math.floor(Date.now() / 1000) + 5, transfers: [{ from: staffW, to: vendor, amount: 1800 }] });
+  await ask(deps, 1, "2000 diesel");
+  const out = await retireWithTx(deps, 1, "0x" + "12".repeat(32) as any);
+  assert.equal(out.request?.status, "retired");
+  assert.equal(out.request?.receipt_amount, 1800);
+  await ask(deps, 1, "2000 diesel again");
+  const again = await retireWithTx(deps, 1, "0x" + "12".repeat(32) as any);
+  assert.equal(again.ok, false);
+});
+
+test("a tx that pays the store back (not a vendor) can't retire", async () => {
+  const { deps } = world();
+  deps.readTransfers = async () => ({ ok: true, time: Math.floor(Date.now() / 1000) + 5, transfers: [{ from: "0x00000000000000000000000000000000000000a1", to: "0x00000000000000000000000000000000000000b1", amount: 1800 }] });
+  await ask(deps, 1, "2000 diesel");
+  assert.equal((await retireWithTx(deps, 1, "0x" + "34".repeat(32) as any)).ok, false);
 });
