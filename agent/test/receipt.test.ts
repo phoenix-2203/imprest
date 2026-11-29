@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { amountsIn, parseReading, judge, referenceIn, fingerprint, evidenceScore, type Reading } from "../src/receipt.js";
+import { amountsIn, parseReading, judge, referenceIn, fingerprint, evidenceScore, dateFromText, type Reading } from "../src/receipt.js";
 
 const TRANSFER = `MONEY MOVED!\nYou sent ₦27,300 to DANIEL ADEMOLA ADEBAYO\nShare Receipt`;
 const FUEL = `ABC FILLING STATION\nIbadan\n28/11/2026\nPMS 18.5L\nTOTAL N 1,800.00\nThank you`;
@@ -64,4 +64,25 @@ test("₦ read as 8 by OCR: 'You sent 827,300' is ₦27,300", () => {
   assert.equal(parseReading('{"amount": 27300, "kind": "transfer"}', ocrText).amount, 27300);
   // a real ₦ in the text means no guessing
   assert.equal(parseReading("x", "TOTAL ₦827,300").amount, 827300);
+});
+
+const OPAY = `Transaction detail\nOPay\nTo HAZZAN OLAMIDE BARUWA\nN2,000.00\nSuccessful\nTransfer Amount N 2,000.00\nFee N0.00\nSession ID 100033261123181\n138010317821755\nCompletion Time 19:11,Nov 23,2026\nTransaction ID 033edx9va807`;
+
+test("OPay slip without the model: transfer, dated, payee, split session ID", () => {
+  const r = parseReading("", OPAY);
+  assert.equal(r.kind, "transfer");
+  assert.equal(r.date, "2026-11-23");
+  assert.equal(r.payee, "HAZZAN OLAMIDE BARUWA");
+  assert.equal(r.amount, 2000);
+  assert.equal(referenceIn(OPAY), "nibss:100033261123181138010317821755");
+  // paid 29 Nov, receipt from 23 Nov: owner review, with the right reason
+  const v = judge(r, { amount: 2000, paidAt: Date.parse("2026-11-29T19:45:00Z") / 1000 }, null, OPAY);
+  assert.equal(v.action, "review");
+  assert.match((v as any).reason, /before the advance/);
+});
+
+test("dates in the formats Nigerian receipts use", () => {
+  assert.equal(dateFromText("28 Nov 2026"), "2026-11-28");
+  assert.equal(dateFromText("Date: 23/11/2026"), "2026-11-23");
+  assert.equal(dateFromText("2026-11-28 10:00"), "2026-11-28");
 });
