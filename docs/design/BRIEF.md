@@ -47,7 +47,7 @@ Gradient: `linear-gradient(135deg, var(--green-500), var(--green-700))`, at most
 
 | Role | Face | Size |
 |---|---|---|
-| Display, big amounts | Newsreader (variable, opsz), italic for emphasis | hero 88 / 44 px (desktop / 360 px), h2 40 / 30, amount 56 / 40 |
+| Display, big amounts | Newsreader (variable, weight 400–600), italic for emphasis | hero 88 / 44 px (desktop / 360 px), h2 40 / 30, amount 56 / 40 |
 | UI | Geist (variable) | 16 px base, 1.5; small 14; label 13 |
 | Figures, refs, stamps | Geist Mono (variable) | 13–15 px, `tabular-nums` |
 
