@@ -3,6 +3,7 @@ import "../styles/landing.css";
 import { chrome } from "../ui/chrome";
 import { api } from "../api";
 import { FACTS, agentPage } from "../content/facts";
+import { LIVE } from "../content/corridors";
 import { addrA, bindCopy, esc, naira, txA } from "../ui/money";
 import { stamp } from "../ui/stamp";
 import { reduced, whenSeen } from "../ui/motion";
@@ -18,7 +19,7 @@ const BUBBLE = {
   ask: `<div class="imp-bubble imp-bubble--me">8000 diesel for generator</div>`,
   checks: `<div class="imp-bubble"><ul class="imp-checks" data-tick><li>On Ade Stores' staff list</li><li>Under your ₦10,000 limit</li><li>₦25,000 left today</li><li>No advance waiting for a receipt</li></ul></div>`,
   paid: `<div class="imp-bubble">Sent ₦8,000 cNGN for diesel for generator. Send a photo of the receipt here when you have it.<span class="imp-bubble__link">View on Celo ↗</span></div>`,
-  photo: `<div class="imp-bubble imp-bubble--me imp-bubble--photo"><div class="imp-mini-receipt"><b>MOBIL · BODIJA</b><span>29 Nov 2026</span><span>DIESEL AGO</span><b>TOTAL ₦7,850</b></div></div>`,
+  photo: `<div class="imp-bubble imp-bubble--me imp-bubble--photo"><div class="imp-mini-receipt"><b>CITY FUEL STATION</b><span>29 Nov 2026</span><span>DIESEL AGO</span><b>TOTAL ₦7,850</b></div></div>`,
   retired: `<div class="imp-bubble">Retired. Please return ₦150 change to the float.</div>`,
 };
 const OLD_ROW = `<tr><td><small class="imp-muted">27 Nov</small><b>Bisi</b> · printer ink</td><td class="imp-r">${naira(4500)}${stamp("retired", { rot: -3 })}</td></tr>`;
@@ -56,9 +57,9 @@ whenSeen($("#scene"), () => void playScene());
 // ------------------------------------------------------------------ how it works: one stage, four steps
 
 const STAGES = [
-  `<div class="imp-stage imp-stage--ask"><div class="imp-bubble imp-bubble--me imp-bubble--big">8000 diesel for generator</div><div class="imp-chips" aria-hidden="true"><span class="imp-chip">Telegram</span><span class="imp-chip">Web</span><span class="imp-chip">MiniPay</span></div></div>`,
+  `<div class="imp-stage imp-stage--ask"><div class="imp-bubble imp-bubble--me imp-bubble--big">8000 diesel for generator</div><div class="imp-chips" aria-hidden="true"><span class="imp-chip">Telegram</span><span class="imp-chip">Web</span><span class="imp-chip">Any Celo wallet</span></div></div>`,
   `<div class="imp-stage"><ul class="imp-checks" data-tick><li>Tunde is on your staff list</li><li>₦8,000 is under his ₦10,000 limit</li><li>₦25,000 left for him today</li><li>No advance waiting for a receipt</li></ul><p class="imp-stage__pay"><span class="imp-money imp-money--lg"><span class="imp-hl">${naira(8000)}</span></span> cNGN to Tunde's wallet ${stamp("paid", { lg: true, press: true })}</p></div>`,
-  `<div class="imp-stage imp-stage--receipt"><div class="imp-slip imp-stage__slip"><b>MOBIL FILLING STATION</b><span>Bodija, Ibadan · 29 Nov 2026</span><span>Diesel AGO</span><span class="imp-stage__total">TOTAL <b>${naira(7850)}</b></span><span class="imp-mono imp-small">Session ID 0000…5678</span></div><div><p>Read: <b>${naira(7850)}</b>, dated after the advance, a shop and a reference.</p>${stamp("retired", { lg: true, press: true })}<p class="imp-muted imp-small">₦150 change to come back. That reference can't close another advance.</p></div></div>`,
+  `<div class="imp-stage imp-stage--receipt"><div class="imp-slip imp-stage__slip"><b>CITY FUEL STATION</b><span>29 Nov 2026 · 14:32</span><span>Diesel AGO</span><span class="imp-stage__total">TOTAL <b>${naira(7850)}</b></span><span class="imp-mono imp-small">Session ID 0000…5678</span></div><div><p>Read: <b>${naira(7850)}</b>, dated after the advance, a shop and a reference.</p>${stamp("retired", { lg: true, press: true })}<p class="imp-muted imp-small">₦150 change to come back. That reference can't close another advance.</p></div></div>`,
   `<div class="imp-stage"><table class="imp-ledger imp-ledger--mini"><thead><tr><th>Date</th><th>Who · what</th><th class="imp-r">Advanced</th><th class="imp-r">Receipt</th></tr></thead><tbody>
     <tr data-write><td>27 Nov</td><td>Bisi · printer ink</td><td class="imp-r">${naira(4500)}</td><td class="imp-r">${naira(4500)}</td></tr>
     <tr data-write><td>29 Nov</td><td>Tunde · diesel</td><td class="imp-r">${naira(8000)}</td><td class="imp-r">${naira(7850)}</td></tr></tbody>
@@ -128,6 +129,7 @@ type Step = { said: string; ok: boolean; status: string | null; reply: string; r
 // ------------------------------------------------------------------ corridor facts, traction, identity, tracks
 
 $("#reactor").innerHTML = addrA(FACTS.textileReactor);
+$("#corridorList").innerHTML = `Live: ${LIVE.map((c) => `<b>${esc(c.country)}</b> (USD₮ → ${esc(c.token)})`).join(", ")}. Next: more local stablecoins as Textile FX adds corridors; the float stays in dollars either way.`;
 $("#firstConv").innerHTML = txA(FACTS.teamStore.firstConversion.tx);
 
 function tracks(p: Proof | null) {

@@ -2,6 +2,7 @@ import "../style.css";
 import "../styles/staff.css";
 import { chrome } from "../ui/chrome";
 import { api } from "../api";
+import { LOCAL } from "../content/corridors";
 import { icon } from "../ui/icons";
 import { stamp } from "../ui/stamp";
 import { toast } from "../ui/toast";
@@ -47,7 +48,7 @@ async function injectedWallets(): Promise<{ name: string; icon?: string; provide
   return [{ name, provider: eth }];
 }
 
-const EXAMPLES = ["8000 diesel for generator", "2500 transport to Mokola", "4500 printer ink"];
+const EXAMPLES = ["8000 diesel for generator", "2500 transport to the market", "4500 printer ink"];
 
 function hero(me: Me) {
   const left = me.leftToday;
@@ -96,7 +97,7 @@ function openCard(me: Me) {
       <button class="imp-btn imp-btn--primary imp-btn--lg imp-btn--block" id="retire">${icon("receipt")}Send receipt</button>
     </form>
     <div id="rcptOut" aria-live="polite"></div>
-    <p class="imp-muted imp-small" style="margin:.75rem 0 0">Paid the vendor in cNGN? Send the transaction hash to the Telegram bot instead.</p>
+    <p class="imp-muted imp-small" style="margin:.75rem 0 0">Paid the vendor in ${LOCAL.token}? Send the transaction hash to the Telegram bot instead.</p>
   </section>`;
 }
 
@@ -106,7 +107,7 @@ function changeCard(me: Me) {
     <p>You owe <b class="imp-hl">${naira(me.changeOwed)}</b> from your last advance. It goes back to ${esc(me.business)}'s float.</p>
     <div id="retWays"></div>
     <details class="imp-st-other"><summary>Sent it another way?</summary>
-      <p class="imp-small imp-muted">Send ${naira(me.changeOwed)} cNGN on Celo to <span class="imp-addr">${esc(me.storeWallet)}</span>, then paste the transaction hash.</p>
+      <p class="imp-small imp-muted">Send ${naira(me.changeOwed)} ${LOCAL.token} on Celo to <span class="imp-addr">${esc(me.storeWallet)}</span>, then paste the transaction hash.</p>
       <label class="imp-field"><span>Transaction hash</span><input class="imp-input" id="retHash" placeholder="0x…" autocomplete="off"></label>
       <button type="button" class="imp-btn imp-btn--ghost" id="retCheck" style="margin-top:.6rem">I've sent it</button>
     </details>
@@ -152,7 +153,7 @@ async function render(): Promise<void> {
     ${me.open.length ? openCard(me) : askCard()}
     ${me.changeOwed > 0 ? changeCard(me) : ""}
     ${historyCard(me)}
-    <p class="imp-st-note">${icon("wallet")}<span>Paid in cNGN to your Celo wallet <span class="imp-addr">${short(me.staffWallet)}</span>${isMiniPay ? " (this MiniPay)" : ", which works in MiniPay"}. Prefer Telegram? Use your invite link.</span></p>`;
+    <p class="imp-st-note">${icon("wallet")}<span>Paid in ${LOCAL.token} to your Celo wallet <span class="imp-addr">${short(me.staffWallet)}</span>${isMiniPay ? " (this MiniPay)" : ", which works in MiniPay"}. Prefer Telegram? Use your invite link.</span></p>`;
 
   // ask
   const form = $<HTMLFormElement>("#askForm");

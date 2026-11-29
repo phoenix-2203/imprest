@@ -11,7 +11,7 @@ import { parseReading } from "./receipt.js";
 export type FiddleCase = "over" | "open" | "dup" | "stranger" | "fair";
 export type FiddleStep = { said: string; ok: boolean; status: string | null; reply: string; read?: { amount: number | null; date: string | null; payee: string | null; reference: string | null } };
 
-const RECEIPT = (amount: string) => `MOBIL FILLING STATION BODIJA IBADAN
+const RECEIPT = (amount: string) => `CITY FUEL STATION, MAIN ROAD
 Date: 29 Nov 2026 14:32
 PMS / DIESEL AGO 8.9L
 TOTAL PAID ${amount}

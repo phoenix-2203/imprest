@@ -113,3 +113,7 @@ what each type proves
 ## Data honesty
 
 Every number comes from `/api/proof`, `/api/me`, `/api/staff/…` or the chain. Anything else is labelled "example". The fiddle panel runs the real engine against an in-memory demo store and never shows a transaction hash.
+
+## Countries and currencies
+
+Imprest is not Nigeria-only. Copy says "local stablecoin" and "local money"; the live corridor (Nigeria, USD₮ → cNGN) is named as the first one, never as the only one. Corridors live in `web/src/content/corridors.ts`; a new one is a config line once Textile FX and the agent support it. Examples avoid place names. Figures from real data keep their real currency (₦ for cNGN payouts).
