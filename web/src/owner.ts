@@ -172,6 +172,14 @@ async function dashboardView(me: any) {
     <div>Agent<b style="color:${me.business.live ? "var(--accent)" : "var(--bad)"}">${me.business.live ? "On" : "Off"}</b></div>
   </div>
   <div class=card>
+    <h2>Store wallet</h2>
+    <p class=muted>Your float lives here. Top it up with USD₮ on the Celo network (from MiniPay or an exchange). Only your passkey can move it.</p>
+    <p class=mono style="font-size:1rem">${esc(me.business.wallet)}</p>
+    <button class=ghost data-copy="${esc(me.business.wallet)}">Copy address</button>
+    <a class="btn ghost" href="https://celoscan.io/address/${esc(me.business.wallet)}" target=_blank>View on Celoscan</a>
+    <span class=muted style="font-size:.85rem">Rules contract: <a class=mono href="https://celoscan.io/address/${esc(me.business.policy)}" target=_blank>${short(me.business.policy)}</a></span>
+  </div>
+  <div class=card>
     <h2>Get approvals on Telegram</h2>
     <p class=muted>Open this once on your phone so the agent can ask you before large payments and tell you about every payment.</p>
     <a class=btn href="${esc(me.business.ownerLink)}" target=_blank>Connect my Telegram</a>
