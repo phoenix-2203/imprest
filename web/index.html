@@ -11,21 +11,203 @@
     <link rel="apple-touch-icon" href="/brand/apple-touch-icon.png" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="preload" href="/fonts/geist.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/fonts/newsreader.woff2" as="font" type="font/woff2" crossorigin />
     <title>Imprest · Petty cash that keeps its own books</title>
     <meta name="description" content="Staff ask for petty cash on Telegram. An agent pays them in cNGN from a dollar float, inside limits you set, and won't pay again until they bring a receipt. On Celo." />
+    <meta property="og:title" content="Imprest · Petty cash that keeps its own books" />
+    <meta property="og:description" content="Limits on Celo, receipts or nothing, a float in dollars and a book that writes itself." />
+    <meta property="og:image" content="/brand/icon-512.png" />
   </head>
   <body>
-    <main>
-      <h1>Petty cash that keeps its own books.</h1>
-      <p class="lead">Your staff ask on Telegram: "8000 diesel for generator". Imprest checks it against the limits you set, pays them in naira stablecoin from a float you keep in dollars, and won't pay them again until they send the receipt. At month-end the petty cash book is already done.</p>
-      <p><a class="btn" href="/owner.html">Set up for my business</a> <a class="btn ghost" href="/proof.html">See it working</a></p>
-      <div class="row">
-        <div class="card"><h2>Limits that hold</h2><p class="muted">Who can be paid, how much per request and per day are enforced by a contract on Celo, not by trust.</p></div>
-        <div class="card"><h2>Receipts or nothing</h2><p class="muted">Each advance is "retired" against a receipt. No receipt, no next payment. Change owed back is tracked.</p></div>
-        <div class="card"><h2>Float in dollars</h2><p class="muted">Keep the float in USD₮. The agent buys cNGN on Textile FX only when it's needed.</p></div>
-        <div class="card"><h2>Yours to stop</h2><p class="muted">Your wallet, your passkey. Revoke the agent in one transaction and it can't move a kobo.</p></div>
-      </div>
+    <main id="main">
+      <!-- 1 · hero -->
+      <section class="imp-hero imp-guilloche" aria-labelledby="hero-title">
+        <div class="imp-wrap imp-split">
+          <div>
+            <p class="imp-eyebrow">For small businesses in Nigeria · on Celo</p>
+            <h1 id="hero-title">Petty cash that keeps <em>its own books.</em></h1>
+            <p class="imp-lead">Your staff ask on Telegram. Imprest checks the limits you set, pays them in naira stablecoin from a float you keep in dollars, and won't pay anyone again until they bring the receipt.</p>
+            <div class="imp-btns">
+              <a class="imp-btn imp-btn--primary imp-btn--lg" href="/owner.html">Set up for my business</a>
+              <a class="imp-btn imp-btn--ghost imp-btn--lg" href="/proof.html">See every transaction</a>
+            </div>
+            <ul class="imp-hero__facts">
+              <li>Limits enforced by a contract, not trust</li>
+              <li>One receipt, one advance</li>
+              <li>Switch the agent off in one tap</li>
+            </ul>
+          </div>
+          <div class="imp-scene" id="scene" role="img" aria-label="Example: Tunde asks for ₦8,000 for diesel on Telegram, is paid in cNGN, sends a ₦7,850 receipt, and the line in the petty cash book is stamped retired.">
+            <span class="imp-tag imp-scene__label">Example</span>
+            <div class="imp-phone">
+              <div class="imp-phone__bar"><span class="imp-phone__avatar">I</span><div><b>Imprest</b><small>petty cash · Ade Stores</small></div></div>
+              <div class="imp-phone__chat" id="chat"></div>
+            </div>
+            <div class="imp-scene__ledger imp-card imp-card--float">
+              <div class="imp-scene__ledger-head"><b>Petty cash book</b><span class="imp-muted">Nov 2026</span></div>
+              <table class="imp-ledger imp-ledger--mini"><tbody id="sceneRows"></tbody></table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 2 · problem -->
+      <section class="imp-section" aria-labelledby="problem-title">
+        <div class="imp-wrap">
+          <p class="imp-eyebrow">The problem</p>
+          <h2 id="problem-title">Petty cash leaks, quietly, every week.</h2>
+          <div class="imp-grid imp-grid--4 imp-problem">
+            <div><span class="imp-problem__fig" aria-hidden="true">×2</span><h3>Receipts go missing, or come twice</h3><p class="imp-muted">The same slip closes two advances and nobody notices.</p></div>
+            <div><span class="imp-problem__fig" aria-hidden="true">?</span><h3>Month-end is guesswork</h3><p class="imp-muted">Nobody can say where the cash went, or who still holds some.</p></div>
+            <div><span class="imp-problem__fig" aria-hidden="true">₦↓</span><h3>The float loses value</h3><p class="imp-muted">Naira sitting in a drawer or an account is worth less each month.</p></div>
+            <div><span class="imp-problem__fig" aria-hidden="true">✕</span><h3>No clean way to cut someone off</h3><p class="imp-muted">When someone leaves, their access to the float doesn't.</p></div>
+          </div>
+          <p class="imp-muted imp-problem__note">“Imprest” is the accountant's name for the fix done on paper: a fixed float, topped up, with every advance <em>retired</em> (closed) against a receipt. Imprest the app enforces it with a contract and runs it with an agent.</p>
+        </div>
+      </section>
+
+      <!-- 3 · how it works -->
+      <section class="imp-section imp-band" aria-labelledby="how-title" id="how">
+        <div class="imp-wrap">
+          <p class="imp-eyebrow">How it works</p>
+          <h2 id="how-title">Four steps. You only set the limits.</h2>
+          <div class="imp-how">
+            <div class="imp-how__stage imp-card" id="howStage" role="tabpanel" aria-live="polite"></div>
+            <div class="imp-how__steps" role="tablist" aria-label="Steps">
+              <button type="button" role="tab" class="imp-how__step" id="how-0" aria-controls="howStage" data-i="0"><b>1</b><span><strong>Ask</strong> Staff type what they need, on Telegram or the web: “8000 diesel for generator”.</span></button>
+              <button type="button" role="tab" class="imp-how__step" id="how-1" aria-controls="howStage" data-i="1"><b>2</b><span><strong>Checked and paid</strong> The agent checks your limits and pays them in cNGN from your float.</span></button>
+              <button type="button" role="tab" class="imp-how__step" id="how-2" aria-controls="howStage" data-i="2"><b>3</b><span><strong>Retire with a receipt</strong> They send the receipt; it's read, checked and the advance is closed. No receipt, no next payment.</span></button>
+              <button type="button" role="tab" class="imp-how__step" id="how-3" aria-controls="howStage" data-i="3"><b>4</b><span><strong>The book writes itself</strong> Every line is on Celo. Month-end is a download.</span></button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 4 · who's who -->
+      <section class="imp-section" aria-labelledby="who-title">
+        <div class="imp-wrap">
+          <p class="imp-eyebrow">Who's who</p>
+          <h2 id="who-title">Two layers of limits, on purpose.</h2>
+          <p class="imp-lead">Altana limits what the agent can convert and which contracts it may call. Our contract, <code>ImprestPolicy</code>, limits the people: who can be paid, how much, and whether they still owe a receipt.</p>
+          <div class="imp-grid imp-grid--4 imp-who">
+            <article class="imp-card"><p class="imp-who__role">Owner</p><h3>Holds the keys</h3>
+              <ul class="imp-checks"><li>The only admin key, a passkey</li><li>Adds staff and sets their limits</li><li>Approves big requests and doubtful receipts</li><li>Revokes the agent in one tap</li></ul></article>
+            <article class="imp-card"><p class="imp-who__role">Staff</p><h3>Asks and retires</h3>
+              <ul class="imp-checks"><li>Asks within their limits</li><li>Gets paid to their own wallet</li><li data-no>Can't be paid again before retiring</li><li data-no>Can't reuse a receipt</li></ul></article>
+            <article class="imp-card"><p class="imp-who__role">Agent</p><h3>Does the work</h3>
+              <ul class="imp-checks"><li>Converts USD₮ to cNGN, up to your daily cap</li><li>Pays and retires through the contract</li><li data-no>Can't add staff or change limits</li><li data-no>Can't send money anywhere else, or after 30 days</li></ul></article>
+            <article class="imp-card"><p class="imp-who__role">Contract</p><h3>Holds the line</h3>
+              <ul class="imp-checks"><li>Pays only staff the owner registered</li><li>Caps per request, per day, per team</li><li>One open advance per person</li><li data-no>Can't be changed by the agent</li></ul></article>
+          </div>
+        </div>
+      </section>
+
+      <!-- 5 · try to fiddle it -->
+      <section class="imp-section imp-band" aria-labelledby="fiddle-title" id="fiddle">
+        <div class="imp-wrap imp-split imp-fiddle">
+          <div>
+            <p class="imp-eyebrow">Try to fiddle it</p>
+            <h2 id="fiddle-title">You're Tunde. Bend the rules.</h2>
+            <p class="imp-lead">Each button runs Imprest's real request and receipt rules against a demo store and shows exactly what Imprest replied.</p>
+            <p class="imp-small"><span class="imp-tag imp-tag--warn">Demo store · no real staff</span> Nothing is sent on Celo, so there are no transaction links here.</p>
+            <div class="imp-fiddle__buttons" role="group" aria-label="Pick a trick">
+              <button type="button" class="imp-btn imp-btn--ghost" data-case="over">Ask for more than your limit</button>
+              <button type="button" class="imp-btn imp-btn--ghost" data-case="open">Ask again before retiring</button>
+              <button type="button" class="imp-btn imp-btn--ghost" data-case="dup">Send the same receipt twice</button>
+              <button type="button" class="imp-btn imp-btn--ghost" data-case="stranger">Get paid as someone who isn't staff</button>
+              <button type="button" class="imp-btn imp-btn--primary" data-case="fair">Play fair</button>
+            </div>
+          </div>
+          <div class="imp-slip imp-fiddle__out" id="fiddleOut" aria-live="polite">
+            <p class="imp-muted" style="margin:0">Pick a trick. Tunde may ask for up to ₦10,000 at a time and ₦25,000 a day.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- 6 · float in dollars, paid in naira -->
+      <section class="imp-section" aria-labelledby="corridor-title" id="corridor">
+        <div class="imp-wrap">
+          <p class="imp-eyebrow">Stablecoin corridor · Textile FX</p>
+          <h2 id="corridor-title">Float in dollars, paid in naira.</h2>
+          <p class="imp-lead">Keep the float in USD₮ so it holds its value. When a request needs more cNGN than the wallet holds, the agent buys it on Textile FX in the same moment it pays.</p>
+          <ol class="imp-corridor" aria-label="How a payout is funded">
+            <li class="imp-corridor__node"><small>Your float</small><b>USD₮</b></li>
+            <li class="imp-corridor__arrow"><span>only when short</span></li>
+            <li class="imp-corridor__node imp-corridor__node--fx"><small>Textile FX</small><b>Firm quote</b></li>
+            <li class="imp-corridor__arrow"><span>one atomic batch</span></li>
+            <li class="imp-corridor__node"><small>To staff</small><b>cNGN</b></li>
+          </ol>
+          <div class="imp-grid imp-grid--2">
+            <article class="imp-card">
+              <h3>What happens in a conversion</h3>
+              <ul class="imp-checks">
+                <li><span>The agent asks Textile for a <b>firm quote</b> for the exact naira it needs, plus a small buffer.</span></li>
+                <li><span>It refuses any quote that doesn't settle on Textile's reactor, <span id="reactor"></span>.</span></li>
+                <li><span>Approve the exact USD₮ → swap → reset the approval, in <b>one transaction</b>: all or nothing.</span></li>
+                <li><span>Below Textile's minimum size, it buys the minimum; the rest stays in the float for next time.</span></li>
+              </ul>
+              <hr class="imp-hr">
+              <p style="margin:0">First conversion: <b>1.389 USD₮ → ₦2,000 cNGN</b> <span id="firstConv"></span> <span class="imp-tag">team</span></p>
+            </article>
+            <article class="imp-card">
+              <h3>What the agent's key may do · Altana</h3>
+              <dl class="imp-dl">
+                <dt>Spend cap</dt><dd>The USD₮ you let it convert per day, set by you when you switch it on.</dd>
+                <dt>Allowed calls</dt><dd>Approve USD₮, swap on the Textile reactor, and <code>disburse</code> / <code>retire</code> on your contract. Nothing else, not even a plain transfer.</dd>
+                <dt>Expiry</dt><dd>30 days, then it stops on its own until you switch it on again.</dd>
+                <dt>Revoke</dt><dd>One transaction from your passkey, on the owner page. Your money stays in your wallet.</dd>
+                <dt>Bills</dt><dd>Airtime and prepaid light, paid to the biller over x402, inside the same cap.</dd>
+              </dl>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <!-- 7 · traction and proof -->
+      <section class="imp-section imp-band" aria-labelledby="proof-title" id="traction">
+        <div class="imp-wrap">
+          <p class="imp-eyebrow">Traction and proof · live</p>
+          <h2 id="proof-title">Every naira, checkable on Celo.</h2>
+          <div id="traction-live"><span class="imp-skel" style="height:180px"></span></div>
+          <div class="imp-grid imp-grid--2" style="margin-top:1rem" id="identity-live"></div>
+        </div>
+      </section>
+
+      <!-- 8 · track requirements -->
+      <section class="imp-section" aria-labelledby="tracks-title" id="tracks">
+        <div class="imp-wrap">
+          <p class="imp-eyebrow">Agents Open for Business · Loops House</p>
+          <h2 id="tracks-title">Track requirements, with the evidence.</h2>
+          <div class="imp-grid imp-grid--3" id="tracksGrid"></div>
+        </div>
+      </section>
+
+      <!-- 9 · FAQ -->
+      <section class="imp-section imp-band" aria-labelledby="faq-title">
+        <div class="imp-wrap imp-split" style="align-items:start">
+          <div><p class="imp-eyebrow">Questions</p><h2 id="faq-title">What owners ask first.</h2></div>
+          <div class="imp-faq">
+            <details><summary>What if a receipt is faked?</summary><div><p>A carefully edited receipt can't be caught by reading it. So Imprest makes fraud <b>small, slow and visible</b> instead: each person's exposure is capped on Celo, one receipt closes only one advance, nobody gets a second advance before retiring the first, every retired receipt goes to your phone, and every naira is on a public ledger.</p></div></details>
+            <details><summary>Do my staff need crypto?</summary><div><p>They need a Celo wallet address; MiniPay, built into Opera Mini, is the simplest. They're paid in cNGN, a naira stablecoin they can pay vendors with directly, and airtime and prepaid light can be paid from the float with no cash at all. Cashing cNGN out to a bank account is on our roadmap, for when Textile's ramp supports Celo.</p></div></details>
+            <details><summary>Can I stop it?</summary><div><p>Yes, any time. “Revoke the agent now” on your owner page is one transaction from your passkey; after it the agent can't convert or pay anything. Removing a staff member is also one transaction. The money never leaves your wallet unless you send it.</p></div></details>
+            <details><summary>What does it cost?</summary><div><p>No subscription during the hackathon. You pay network fees (cents, in USD₮), Textile's exchange spread when the float converts, a one-time Altana registration in CELO when you switch the agent on, and $0.01 per transaction for the independent x402 check.</p></div></details>
+            <details><summary>Who holds the money?</summary><div><p>You do. The float sits in a smart wallet only your passkey controls. Imprest's agent holds a limited, expiring key; we never hold your funds.</p></div></details>
+          </div>
+        </div>
+      </section>
+
+      <!-- 10 · final CTA -->
+      <section class="imp-section imp-cta imp-guilloche" aria-labelledby="cta-title">
+        <div class="imp-wrap" style="text-align:center">
+          <h2 id="cta-title">Close this month's book <em>before</em> it opens.</h2>
+          <p class="imp-lead" style="margin-inline:auto">About ten minutes to set up: a passkey wallet, some USD₮, your limits, your staff.</p>
+          <div class="imp-btns" style="justify-content:center">
+            <a class="imp-btn imp-btn--primary imp-btn--lg" href="/owner.html">Set up for my business</a>
+            <a class="imp-btn imp-btn--ghost imp-btn--lg" href="/proof.html">See every transaction</a>
+          </div>
+        </div>
+      </section>
     </main>
-    <script type="module">import "./src/shared.ts"; import { header } from "./src/shared.ts"; header("/");</script>
+    <script type="module" src="/src/pages/landing.ts"></script>
   </body>
 </html>
