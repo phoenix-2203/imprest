@@ -12,3 +12,7 @@ typechain-types/
 coverage/
 .DS_Store
 secrets/
+
+# runtime data: receipts, database, OCR language file
+agent/data/
+*.traineddata
