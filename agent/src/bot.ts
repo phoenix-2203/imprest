@@ -9,6 +9,8 @@ import { InputFile } from "grammy";
 import { fmt } from "./rules.js";
 import type { Business, PettyRequest, Staff } from "./db.js";
 
+const NAIRA_PER_USD = Number(process.env.NAIRA_PER_USD ?? "1440"); // rough, for the low-float warning only
+const LOW_FLOAT_REQUESTS = Number(process.env.LOW_FLOAT_REQUESTS ?? "3");
 const tx = (h?: string | null) => (h ? `https://celoscan.io/tx/${h}` : "");
 
 export function makeBot(deps: Deps): Bot {
@@ -27,6 +29,24 @@ export function makeBot(deps: Deps): Bot {
     await bot.api.sendMessage(b.owner_tg_id, text, { reply_markup: keyboard, link_preview_options: { is_disabled: true } }).catch(() => {});
   }
 
+  // Warn the owner before the float runs dry, at most twice a day per store.
+  const lastWarned = new Map<number, number>();
+  async function warnIfLow(b: Business) {
+    if (Date.now() - (lastWarned.get(b.id) ?? 0) < 12 * 3600_000) return;
+    const [usdt, cngn] = await Promise.all(
+      [TOKENS.USDT, TOKENS.cNGN].map((t) => publicClient.readContract({ address: t, abi: erc20Abi, functionName: "balanceOf", args: [b.wallet as Address] })),
+    ).catch(() => [0n, 0n]);
+    const avg = (db.prepare("SELECT AVG(amount) AS a FROM requests WHERE business_id = ? AND paid_at IS NOT NULL").get(b.id) as { a: number | null }).a ?? 2000;
+    const nairaLeft = fromUnits(cngn) + fromUnits(usdt) * NAIRA_PER_USD;
+    const requestsLeft = Math.floor(nairaLeft / Math.max(avg, 1));
+    if (requestsLeft >= LOW_FLOAT_REQUESTS) return;
+    lastWarned.set(b.id, Date.now());
+    await tellOwner(
+      b,
+      `Heads up: the float covers about ${requestsLeft} more request${requestsLeft === 1 ? "" : "s"} (≈ ₦${fmt(Math.round(nairaLeft))} left: ${fromUnits(usdt).toFixed(2)} USD₮ + ₦${fmt(fromUnits(cngn))} cNGN). Top up USD₮ on Celo to ${b.wallet}`,
+    );
+  }
+
   async function afterOutcome(r: PettyRequest | undefined, out: Outcome) {
     console.log(`[${new Date().toISOString().slice(11, 19)}] ${r ? `#${r.id} ₦${r.amount} ${r.purpose} -> ${r.status}` : "no request"} | ${out.message.split("\n")[0]}`);
     if (!r) return;
@@ -37,6 +57,7 @@ export function makeBot(deps: Deps): Bot {
       await tellOwner(b, `${s.name} asks for ₦${fmt(r.amount)} (${r.category}): ${r.purpose}`, kb);
     } else if (r.status === "paid") {
       await tellOwner(b, `Paid ${s.name} ₦${fmt(r.amount)} for ${r.purpose}.\n${tx(r.pay_tx)}${r.convert_tx ? `\nTopped up cNGN from USD₮ first: ${tx(r.convert_tx)}` : ""}`);
+      await warnIfLow(b);
     } else if (r.status === "failed") {
       await tellOwner(b, `Couldn't pay ${s.name} ₦${fmt(r.amount)} for ${r.purpose}: ${r.note ?? "unknown error"}`);
     } else if (r.status === "review") {
