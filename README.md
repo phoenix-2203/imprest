@@ -38,6 +38,7 @@ Owner (Telegram / web)      approve big requests · accept/reject doubtful recei
 | **Textile FX** | When the float is short of cNGN, the agent takes a firm RFQ quote and runs approve exact amount → swap → reset approval as one atomic batch. Refuses quotes from an unknown reactor. Requests below Textile's minimum buy the minimum; the rest stays in the float. |
 | **Receipt checks** | OCR, then rules: the amount must be on the receipt and match what staff typed, can't exceed the advance, must have a date on or after the advance, must look like a receipt (shop/recipient, date, reference, payment words). One receipt, one advance: its NIBSS session ID / reference can't retire a second advance. Anything doubtful goes to the owner with the photo. |
 | **x402 on buy** | After every payout and retirement the agent pays $0.01 (USD₮) to Chainstack on buy to confirm the transaction onchain, independently of its own RPC. |
+| **Bills, no cash at all** | Staff tap 📱 airtime or 💡 light in Telegram, confirm, and the float pays the biller over **x402** (AbaPay, USD₮ on Celo, signed by the agent's session key). Same limits and owner approval; the biller's confirmation (and meter token) is the receipt. |
 | **Petty cash book** | Month-end HTML/CSV: every advance, what the receipts support, change owed back, what's still open, each line linked to Celo. |
 | **Proof page** | Every transaction we sent, our own tests labelled `team`, x402-confirmed ones marked. |
 

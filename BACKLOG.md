@@ -13,7 +13,9 @@ Things to fix or build, in rough order. Ticked when done.
 - [x] Plain-language failure messages for owners
 - [x] Small requests buy Textile's minimum swap
 - [x] Change return: Telegram button opens a wallet hand-off (MiniPay / MetaMask / EIP-681 / QR) with the exact amount and address
-- [ ] Bills paid straight to the biller via AbaPay x402 (airtime, prepaid electricity); AbaPay's confirmation is the receipt
+- [x] Bills paid straight to the biller via AbaPay x402 (airtime, prepaid electricity); AbaPay's confirmation is the receipt
+- [x] Telegram button menus with a confirm step (cash, airtime, light; owner float/report)
+- [ ] Live test: one ₦100 airtime from the float
 
 ## Roadmap
 
