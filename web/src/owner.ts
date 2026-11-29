@@ -1,4 +1,4 @@
-import { CELO, createClient, deserializeSession, serializeSession, type Signer } from "@altananetwork/sdk";
+import { CELO, NATIVE_TOKEN, createClient, deserializeSession, serializeSession, type Signer } from "@altananetwork/sdk";
 import { encodeFunctionData, getAddress, type Address } from "viem";
 import { $, api, ATTRIBUTION, erc20, esc, factoryAbi, fromUnits, header, naira, policyAbi, pub, short, TEXTILE_REACTOR, TOKENS, txLink, units } from "./shared";
 
@@ -45,9 +45,9 @@ async function unlock() {
   return admin;
 }
 
-async function exec(calls: { to: Address; data: `0x${string}` }[]) {
+async function exec(calls: { to: Address; data: `0x${string}`; value?: bigint }[], feeToken: Address = TOKENS.USDT) {
   const a = await unlock();
-  const r = await client.execute({ wallet: a.wallet, signer: a.signer, calls: calls.map((c) => ({ ...c, value: 0n })), feeToken: TOKENS.USDT });
+  const r = await client.execute({ wallet: a.wallet, signer: a.signer, calls: calls.map((c) => ({ value: 0n, ...c })), feeToken });
   if (r.status !== "CONFIRMED") throw new Error(`Transaction ${r.status.toLowerCase()} (code ${r.statusCode ?? "?"})`);
   return r.transactionHash!;
 }
@@ -161,6 +161,7 @@ async function fundAndActivateView(me: any) {
 
 async function dashboardView(me: any) {
   const [usdt, cngn] = await Promise.all([TOKENS.USDT, TOKENS.cNGN].map((t) => pub.readContract({ address: t, abi: erc20, functionName: "balanceOf", args: [me.business.wallet] })));
+  const celoBal = await pub.getBalance({ address: me.business.wallet });
   const open = me.requests.filter((r: any) => r.status === "paid");
   const month = new Date().toISOString().slice(0, 7);
   app.innerHTML = `
@@ -225,12 +226,14 @@ async function dashboardView(me: any) {
   <div class=card>
     <h2>Move money out</h2>
     <p class=muted>Send from the store wallet to any Celo address, e.g. your MiniPay. Needs your passkey.</p>
+    <p style="font-size:.95rem">In the wallet: <b>${fromUnits(usdt).toFixed(4)} USD₮</b> · <b>${naira(fromUnits(cngn))} cNGN</b> · <b>${(Number(celoBal) / 1e18).toFixed(4)} CELO</b></p>
     <div class=row>
       <div><label>Token</label><select id=wToken><option value=USDT>USD₮</option><option value=cNGN>cNGN</option><option value=CELO>CELO</option></select></div>
-      <div><label>Amount</label><input id=wAmt type=number min=0 step=any placeholder="e.g. 1.5"></div>
+      <div><label>Amount <a href=# id=wMax>Max</a></label><input id=wAmt type=number min=0 step=any placeholder="e.g. 1.5"></div>
       <div><label>To address</label><input id=wTo placeholder="0x…"></div>
     </div>
     <p><button id=wGo>Send</button></p><div id=wOut class=msg></div>
+    <p class=muted style="font-size:.82rem">The network fee is paid in CELO when the wallet has some, otherwise in USD₮.</p>
   </div>
   <div class=card>
     <h2>Switch the agent off</h2>
@@ -279,25 +282,36 @@ async function dashboardView(me: any) {
       await render();
     });
   });
+  // Fee in CELO when there's some (so tokens can be sent in full), else in USD₮.
+  const feeInCelo = celoBal > 50_000_000_000_000_000n; // > 0.05 CELO
+  const maxOf = (token: string): number => {
+    if (token === "USDT") return Math.max(0, fromUnits(usdt) - (feeInCelo ? 0 : 0.02));
+    if (token === "cNGN") return fromUnits(cngn);
+    const celo = Number(celoBal) / 1e18;
+    return Math.max(0, celo - (fromUnits(usdt) > 0.02 ? 0 : 0.05));
+  };
+  $("#wMax").onclick = (e) => {
+    e.preventDefault();
+    const t = $<HTMLSelectElement>("#wToken").value;
+    $<HTMLInputElement>("#wAmt").value = String(Math.floor(maxOf(t) * 1e6) / 1e6);
+  };
   const wGo = $<HTMLButtonElement>("#wGo");
   wGo.onclick = busy(wGo, $("#wOut"), async () => {
     const token = $<HTMLSelectElement>("#wToken").value;
     const amount = Number($<HTMLInputElement>("#wAmt").value);
     const to = getAddress($<HTMLInputElement>("#wTo").value.trim());
     if (!(amount > 0)) throw new Error("Enter an amount");
+    if (amount > maxOf(token) + 1e-9) throw new Error(`That's more than the wallet can send (max ${maxOf(token)})`);
     if (to.toLowerCase() === me.business.wallet.toLowerCase()) throw new Error("That's the store wallet itself");
     let hash: string;
     if (token === "CELO") {
-      const a = await unlock();
-      const r = await client.execute({ wallet: a.wallet, signer: a.signer, calls: [{ to, value: BigInt(Math.round(amount * 1e18)), data: "0x" }] });
-      if (r.status !== "CONFIRMED") throw new Error(`Transaction ${r.status.toLowerCase()}`);
-      hash = r.transactionHash!;
+      hash = await exec([{ to, value: BigInt(Math.round(amount * 1e6)) * 1_000_000_000_000n, data: "0x" }], fromUnits(usdt) > 0.02 ? TOKENS.USDT : (NATIVE_TOKEN as Address));
     } else {
       const addr = token === "USDT" ? TOKENS.USDT : TOKENS.cNGN;
-      hash = await exec([{ to: addr, data: encodeFunctionData({ abi: erc20, functionName: "transfer", args: [to, units(amount)] }) }]);
+      hash = await exec([{ to: addr, data: encodeFunctionData({ abi: erc20, functionName: "transfer", args: [to, units(amount)] }) }], feeInCelo ? (NATIVE_TOKEN as Address) : TOKENS.USDT);
     }
     $("#wOut").className = "msg";
-    $("#wOut").innerHTML = `Sent. ${txLink(hash, "View on Celoscan")}`;
+    $("#wOut").innerHTML = `Sent. ${txLink(hash, "View on Celoscan")} <a href=# onclick="location.reload()">Refresh balances</a>`;
   });
   const rev = $<HTMLButtonElement>("#revoke");
   rev.onclick = busy(rev, $("#revOut"), async () => {
