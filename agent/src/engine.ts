@@ -4,6 +4,7 @@ import { policyAbi, toUnits, fromUnits, TOKENS } from "./chain.js";
 import { check, parseRequest, onchainId, memoHash, fmt, type Limits } from "./rules.js";
 import { conversionCalls, type Call, type FirmQuote } from "./textile.js";
 import { now, type Business, type PettyRequest, type Staff } from "./db.js";
+import { judge, type Reading } from "./receipt.js";
 
 /** What the engine needs from the outside world; swapped for fakes in tests. */
 export type Deps = {
@@ -16,6 +17,8 @@ export type Deps = {
   bufferNaira: number;
   /** Our own test businesses: their transactions are labelled team and never counted as users. */
   isTeam?: (businessWallet: string) => boolean;
+  /** Reads a receipt photo (OCR + model). Without it, the staff member's typed amount is taken as is. */
+  readReceipt?: (bytes: Uint8Array) => Promise<Reading & { text: string }>;
 };
 
 export type Outcome = { ok: boolean; message: string; request?: PettyRequest };
@@ -112,10 +115,49 @@ export async function pay(d: Deps, requestId: number): Promise<Outcome> {
 }
 
 /** Closes the staff member's open advance against a receipt. `spent` is what the receipt shows. */
-export async function retire(d: Deps, staffId: number, receipt: Uint8Array, spent: number, receiptPath: string): Promise<Outcome> {
-  const r = d.db
-    .prepare("SELECT * FROM requests WHERE staff_id = ? AND status = 'paid' ORDER BY paid_at ASC LIMIT 1")
-    .get(staffId) as PettyRequest | undefined;
+const openAdvance = (d: Deps, staffId: number) =>
+  d.db.prepare("SELECT * FROM requests WHERE staff_id = ? AND status IN ('paid','review') ORDER BY paid_at ASC LIMIT 1").get(staffId) as
+    | PettyRequest
+    | undefined;
+
+/**
+ * A staff member sends a receipt for their open advance. The receipt is read, checked against
+ * the advance (and against the amount they typed, if any), then retired, refused, or sent to the owner.
+ */
+export async function submitReceipt(d: Deps, staffId: number, receipt: Uint8Array, receiptPath: string, claimed: number | null): Promise<Outcome> {
+  const r = openAdvance(d, staffId);
+  if (!r) return { ok: false, message: "You have no open advance to retire." };
+  if (!d.readReceipt) {
+    if (claimed == null) return { ok: false, message: "Add the amount on the receipt as the caption, e.g. 7500." };
+    return retire(d, staffId, receipt, claimed, receiptPath);
+  }
+  const reading = await d.readReceipt(receipt);
+  const { text: _text, ...stored } = reading;
+  d.db.prepare("UPDATE requests SET receipt_reading = ?, receipt_path = ? WHERE id = ?").run(JSON.stringify(stored), receiptPath, r.id);
+  const verdict = judge(reading, { amount: r.amount, paidAt: r.paid_at ?? r.created_at }, claimed);
+  if (verdict.action === "reject") return { ok: false, message: verdict.message, request: getRequest(d, r.id) };
+  if (verdict.action === "review") {
+    d.db.prepare("UPDATE requests SET status = 'review', review_reason = ?, receipt_amount = ? WHERE id = ?").run(verdict.reason, verdict.spent, r.id);
+    return { ok: true, message: `${verdict.reason} I've sent it to the owner to check.`, request: getRequest(d, r.id) };
+  }
+  return retire(d, staffId, receipt, verdict.spent, receiptPath, r.id);
+}
+
+/** The owner accepts or rejects a receipt the agent wasn't sure about. */
+export async function decideReceipt(d: Deps, requestId: number, accept: boolean): Promise<Outcome> {
+  const r = getRequest(d, requestId);
+  if (!r || r.status !== "review") return { ok: false, message: "That receipt isn't waiting for a decision." };
+  if (!accept) {
+    d.db.prepare("UPDATE requests SET status = 'paid', review_reason = NULL WHERE id = ?").run(requestId);
+    return { ok: true, message: "Receipt rejected. The advance stays open.", request: getRequest(d, requestId) };
+  }
+  if (r.receipt_amount == null) return { ok: false, message: "No amount to accept on that receipt." };
+  const bytes = new TextEncoder().encode(r.receipt_reading ?? String(r.id));
+  return retire(d, r.staff_id, bytes, Math.min(r.receipt_amount, r.amount), r.receipt_path ?? "", r.id);
+}
+
+export async function retire(d: Deps, staffId: number, receipt: Uint8Array, spent: number, receiptPath: string, requestId?: number): Promise<Outcome> {
+  const r = (requestId != null ? getRequest(d, requestId) : openAdvance(d, staffId)) as PettyRequest | undefined;
   if (!r) return { ok: false, message: "You have no open advance to retire." };
   if (spent > r.amount) return { ok: false, message: `The receipt shows more than the ₦${fmt(r.amount)} advance. Send the right amount.` };
   const b = getBusiness(d, r.business_id);
