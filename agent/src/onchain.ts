@@ -5,7 +5,7 @@ import { now, type Business, type Staff } from "./db.js";
 
 const transferAbi = parseAbi(["event Transfer(address indexed from, address indexed to, uint256 value)"]);
 
-export type Transfer = { from: Address; to: Address; amount: number };
+export type Transfer = { from: Address; to: Address; amount: number; logIndex: number };
 
 /** cNGN transfers inside one transaction, with the block time. */
 export async function cngnTransfersIn(hash: Hex): Promise<{ transfers: Transfer[]; time: number; ok: boolean }> {
@@ -16,7 +16,7 @@ export async function cngnTransfersIn(hash: Hex): Promise<{ transfers: Transfer[
     if (log.address.toLowerCase() !== TOKENS.cNGN.toLowerCase()) continue;
     try {
       const ev = decodeEventLog({ abi: transferAbi, data: log.data, topics: log.topics });
-      transfers.push({ from: ev.args.from, to: ev.args.to, amount: fromUnits(ev.args.value) });
+      transfers.push({ from: ev.args.from, to: ev.args.to, amount: fromUnits(ev.args.value), logIndex: log.logIndex });
     } catch {}
   }
   return { transfers, time: Number(block.timestamp), ok: receipt.status === "success" };
@@ -63,4 +63,20 @@ export function changeOwed(db: DatabaseSync, staffId: number): number {
   const due = (db.prepare("SELECT COALESCE(SUM(amount - receipt_amount),0) AS d FROM requests WHERE staff_id = ? AND status = 'retired'").get(staffId) as { d: number }).d;
   const back = (db.prepare("SELECT COALESCE(SUM(amount),0) AS r FROM change_returns WHERE staff_id = ?").get(staffId) as { r: number }).r;
   return Math.max(0, Math.round((due - back) * 100) / 100);
+}
+
+/** Records a change return straight from its transaction hash (the staff page calls this right after sending). */
+export async function recordReturnTx(db: DatabaseSync, b: Business, s: Staff, hash: Hex): Promise<number> {
+  db.exec("CREATE TABLE IF NOT EXISTS change_returns (hash TEXT, log_index INTEGER, business_id INTEGER, staff_id INTEGER, amount REAL, created_at INTEGER, PRIMARY KEY (hash, log_index))");
+  const { transfers, ok } = await cngnTransfersIn(hash);
+  if (!ok) return 0;
+  let total = 0;
+  for (const t of transfers) {
+    if (t.from.toLowerCase() !== s.wallet.toLowerCase() || t.to.toLowerCase() !== b.wallet.toLowerCase()) continue;
+    const r = db
+      .prepare("INSERT OR IGNORE INTO change_returns (hash, log_index, business_id, staff_id, amount, created_at) VALUES (?, ?, ?, ?, ?, ?)")
+      .run(hash, t.logIndex, b.id, s.id, t.amount, now());
+    if (r.changes) total += t.amount;
+  }
+  return total;
 }

@@ -6,7 +6,7 @@ import { ask, submitReceipt, type Deps } from "./engine.js";
 import { buildBook, bookCsv, bookHtml } from "./report.js";
 import { token, now, type Business, type Staff } from "./db.js";
 import { fromUnits } from "./chain.js";
-import { changeOwed } from "./onchain.js";
+import { changeOwed, recordReturnTx } from "./onchain.js";
 
 export type ApiDeps = {
   engine: Deps;
@@ -141,7 +141,10 @@ export function makeApi(d: ApiDeps): Hono {
       const l = await d.engine.readLimits(b.policy as Address, s.wallet as Address).catch(() => null);
       if (l) left = fromUnits(l.dailyLeft);
     }
-    return c.json({ name: s.name, business: b.name, perRequest: s.per_request, daily: s.daily, leftToday: left, open });
+    return c.json({
+      name: s.name, business: b.name, perRequest: s.per_request, daily: s.daily, leftToday: left, open,
+      changeOwed: changeOwed(db, s.id), storeWallet: b.wallet, staffWallet: s.wallet,
+    });
   });
 
   app.post("/api/staff/:invite/ask", async (c) => {
@@ -150,6 +153,17 @@ export function makeApi(d: ApiDeps): Hono {
     const { text } = await c.req.json<{ text?: string }>();
     const out = await ask(d.engine, s.id, String(text ?? "").slice(0, 200));
     return c.json({ ok: out.ok, message: out.message, status: out.request?.status, tx: out.request?.pay_tx });
+  });
+
+  /** Called by the staff page right after the wallet sends change back; marks it returned at once. */
+  app.post("/api/staff/:invite/returned", async (c) => {
+    const s = staffByInvite(c.req.param("invite"));
+    if (!s) return c.json({ error: "unknown invite" }, 404);
+    const { hash } = await c.req.json<{ hash?: string }>();
+    if (!hash || !/^0x[0-9a-fA-F]{64}$/.test(hash)) return c.json({ error: "transaction hash required" }, 400);
+    const b = db.prepare("SELECT * FROM businesses WHERE id = ?").get(s.business_id) as Business;
+    const amount = await recordReturnTx(db, b, s, hash as `0x${string}`).catch(() => 0);
+    return c.json({ ok: amount > 0, amount, stillOwed: changeOwed(db, s.id) });
   });
 
   app.post("/api/staff/:invite/receipt", async (c) => {
