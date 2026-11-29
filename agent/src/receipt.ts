@@ -81,8 +81,8 @@ export function likelyTotal(text: string): number | null {
  * retiring two advances. Falls back to a fingerprint of the text itself.
  */
 export function referenceIn(text: string): string | null {
-  const session = text.replace(/\s+/g, " ").match(/\b\d{30}\b/);
-  if (session) return `nibss:${session[0]}`;
+  const session = text.replace(/\s+/g, " ").match(/\b\d{30}\b/) ?? text.match(/\b(\d{15})\s+(\d{15})\b/);
+  if (session) return `nibss:${session.length > 2 ? session[1] + session[2] : session[0]}`;
   const labelled = text.match(/(?:session\s*id|transaction\s*(?:id|ref(?:erence)?|no\.?)|reference|ref\.?\s*no\.?|rrn|stan)\s*[:#]?\s*([A-Z0-9][A-Z0-9\-\/]{5,40})/i);
   if (labelled) return `ref:${labelled[1].toUpperCase()}`;
   return null;
@@ -94,6 +94,31 @@ export function fingerprint(text: string): string | null {
   let h = 2166136261;
   for (let i = 0; i < norm.length; i++) h = Math.imul(h ^ norm.charCodeAt(i), 16777619) >>> 0;
   return `text:${h.toString(16)}:${norm.length}`;
+}
+
+// ---------------------------------------------------------------- type and date straight from the text
+
+export function kindFromText(text: string): ReceiptKind {
+  if (/session\s*id|transfer|you sent|money moved|successful|beneficiary|recipient/i.test(text)) return "transfer";
+  if (/total|receipt|invoice|pos\b|vat|qty|cashier|subtotal|thank you|litre|pms/i.test(text)) return "receipt";
+  return "other";
+}
+
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+const iso = (y: number, m: number, d: number) =>
+  y > 2000 && m >= 1 && m <= 12 && d >= 1 && d <= 31 ? `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}` : null;
+
+/** First date on the receipt: "Nov 23,2026", "28 Nov 2026", "23/11/2026" (day first, as in Nigeria), "2026-11-23". */
+export function dateFromText(text: string): string | null {
+  let m = text.match(/\b(\d{4})-(\d{1,2})-(\d{1,2})\b/);
+  if (m) return iso(+m[1], +m[2], +m[3]);
+  m = text.match(/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s*(\d{1,2}),?\s*(\d{4})\b/i);
+  if (m) return iso(+m[3], MONTHS.indexOf(m[1].toLowerCase()) + 1, +m[2]);
+  m = text.match(/\b(\d{1,2})\s*(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?,?\s*(\d{4})\b/i);
+  if (m) return iso(+m[3], MONTHS.indexOf(m[2].toLowerCase()) + 1, +m[1]);
+  m = text.match(/\b(\d{1,2})[\/.](\d{1,2})[\/.](\d{4})\b/);
+  if (m) return iso(+m[3], +m[2], +m[1]);
+  return null;
 }
 
 // ---------------------------------------------------------------- reading the text (paid per call over x402 via buy)
@@ -134,9 +159,9 @@ export function parseReading(reply: string, text: string): Reading {
   const amount = llmAmount != null && found.some((n) => Math.abs(n - llmAmount) < 0.5) ? llmAmount : likelyTotal(text);
   return {
     amount,
-    date: typeof j.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(j.date) ? j.date : null,
-    payee: typeof j.payee === "string" ? j.payee.slice(0, 80) : null,
-    kind: ["receipt", "transfer", "other"].includes(j.kind) ? j.kind : "other",
+    date: typeof j.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(j.date) ? j.date : dateFromText(text),
+    payee: typeof j.payee === "string" ? j.payee.slice(0, 80) : (text.match(/\b[Tt]o\s+([A-Z][A-Z .'-]{3,60})/)?.[1]?.trim() ?? null),
+    kind: ["receipt", "transfer"].includes(j.kind) ? j.kind : kindFromText(text),
     source: amount === llmAmount && llmAmount != null ? "llm" : "ocr",
   };
 }
