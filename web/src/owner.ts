@@ -184,6 +184,7 @@ async function dashboardView(me: any) {
     <p class=muted>Open this once on your phone so the agent can ask you before large payments and tell you about every payment.</p>
     <a class=btn href="${esc(me.business.ownerLink)}" target=_blank>Connect my Telegram</a>
     <a class="btn ghost" href="/report/${esc(store.token)}/${month}" target=_blank>This month's petty cash book</a>
+    <p class=muted style="font-size:.85rem;margin-top:.8rem">Open this dashboard on another device: <button class=ghost data-copy="${esc(`${location.origin}/owner.html#owner=${store.token}&wallet=${me.business.wallet}`)}">Copy private dashboard link</button> Keep it private: it shows your books (it can't move money; that needs your passkey).</p>
   </div>
   <div class=card>
     <h2>Staff</h2>
@@ -277,6 +278,16 @@ async function dashboardView(me: any) {
     await api("/api/me/revoked", { method: "POST", token: store.token });
     await render();
   });
+}
+
+// "/owner.html#owner=<token>&wallet=<address>" opens this dashboard on another device or domain.
+{
+  const h = new URLSearchParams(location.hash.slice(1));
+  if (h.get("owner")) {
+    store.token = h.get("owner")!;
+    if (h.get("wallet")) store.wallet = h.get("wallet")!;
+    history.replaceState(null, "", location.pathname);
+  }
 }
 
 async function render() {
