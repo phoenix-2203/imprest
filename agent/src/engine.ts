@@ -91,6 +91,16 @@ export async function decide(d: Deps, requestId: number, approve: boolean): Prom
   return pay(d, requestId);
 }
 
+/** What the owner reads when a payment fails: plain words, never a raw API error. */
+export function plainReason(raw: string): string {
+  if (/no_quote|no_liquidity|no_valid_quote|no_restricted_liquidity/i.test(raw)) return "No one on Textile could sell cNGN at that size just now. Try again in a few minutes, or with a smaller amount.";
+  if (/expired/i.test(raw)) return "The exchange price expired before it could be used. Ask the staff member to send the request again.";
+  if (/spend|cap|limit/i.test(raw) && /Altana|execute|session/i.test(raw)) return "The agent hit today's conversion limit you set. It resets at midnight UTC, or raise it on the owner page.";
+  if (/revoked|expired session|not authorized|invalid key/i.test(raw)) return "The agent's key is no longer active. Switch the agent on again from the owner page.";
+  if (/fetch failed|ECONN|timeout|ETIMEDOUT|503|502/i.test(raw)) return "A network service didn't answer. Nothing was paid; try again shortly.";
+  return "Something went wrong and nothing was paid. The technical details are in the Imprest log.";
+}
+
 /** Tops up cNGN from the dollar float if needed, then pays through the policy contract. */
 export async function pay(d: Deps, requestId: number): Promise<Outcome> {
   const r = getRequest(d, requestId)!;
@@ -121,9 +131,10 @@ export async function pay(d: Deps, requestId: number): Promise<Outcome> {
   } catch (e: any) {
     const raw = String(e?.message ?? e);
     const short = raw.match(/"required":"(\d+)","available":"(\d+)"/);
+    console.error(`[pay] request #${requestId} failed:`, raw.slice(0, 600));
     const note = short
       ? `The float is low: this needs ${(Number(short[1]) / 1e6).toFixed(2)} USD₮ but the wallet holds ${(Number(short[2]) / 1e6).toFixed(2)}. Top up USD₮ on Celo to ${b.wallet}`
-      : raw.slice(0, 500);
+      : plainReason(raw);
     d.db.prepare("UPDATE requests SET status = 'failed', note = ? WHERE id = ?").run(note, requestId);
     const staffMsg = short ? "The petty cash float is low right now. I've asked the owner to top it up; try again soon." : "I couldn't send it just now. The owner has been told.";
     return { ok: false, message: staffMsg, request: getRequest(d, requestId) };

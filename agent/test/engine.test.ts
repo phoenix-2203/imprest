@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { decodeFunctionData, type Hex } from "viem";
 import { openDb, now } from "../src/db.js";
-import { ask, decide, retire, submitReceipt, decideReceipt, type Deps } from "../src/engine.js";
+import { ask, decide, retire, submitReceipt, decideReceipt, plainReason, type Deps } from "../src/engine.js";
 import { policyAbi, TEXTILE_REACTOR } from "../src/chain.js";
 import type { Call } from "../src/textile.js";
 
@@ -131,4 +131,11 @@ test("an unreadable receipt goes to the owner, who can accept it", async () => {
   const done = await decideReceipt(deps, out.request!.id, true);
   assert.equal(done.request?.status, "retired");
   assert.equal(done.request?.receipt_amount, 1500);
+});
+
+test("owners never see raw API errors", () => {
+  assert.match(plainReason('Textile 400: {"code":"no_quote"}'), /No one on Textile/);
+  assert.match(plainReason("Altana execute FAILED (code 300) spend cap"), /conversion limit/);
+  assert.match(plainReason("weird {json} blob"), /nothing was paid/);
+  assert.doesNotMatch(plainReason('{"code":"x"}'), /[{}]/);
 });
