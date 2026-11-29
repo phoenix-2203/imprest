@@ -139,7 +139,23 @@ const fmt = (n: number) => `₦${n.toLocaleString("en-NG", { maximumFractionDigi
  * The staff member's typed amount (if any) must agree with the receipt; the receipt
  * can't be for more than the advance; anything unreadable or odd goes to the owner.
  */
-export function judge(reading: Reading, advance: { amount: number; paidAt: number }, claimed: number | null): Verdict {
+/**
+ * Does the text look like proof of a payment, beyond just containing the number?
+ * A real receipt or transfer slip has words around the amount: a shop or recipient, a date,
+ * a reference, words like total/paid/sent. A photo of "1800" on paper has none of that.
+ */
+export function evidenceScore(text: string, reading: Reading): number {
+  const words = (text.match(/[a-z]{3,}/gi) ?? []).length;
+  let score = 0;
+  if (words >= 6) score++;
+  if (reading.payee) score++;
+  if (reading.date || /\b\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{2,4}\b|\b\d{4}-\d{2}-\d{2}\b|\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b/i.test(text)) score++;
+  if (referenceIn(text)) score++;
+  if (/total|amount|paid|sent|subtotal|vat|cash|pos|transfer|successful|receipt|invoice/i.test(text)) score++;
+  return score;
+}
+
+export function judge(reading: Reading, advance: { amount: number; paidAt: number }, claimed: number | null, text = ""): Verdict {
   const r = reading.amount;
   if (r == null) return { action: "review", reason: "I couldn't read an amount on the receipt.", spent: claimed };
   if (claimed != null && Math.abs(claimed - r) > Math.max(1, r * 0.01))
@@ -147,6 +163,8 @@ export function judge(reading: Reading, advance: { amount: number; paidAt: numbe
   if (r > advance.amount + 0.5)
     return { action: "reject", message: `That receipt is for ${fmt(r)}, more than your ${fmt(advance.amount)} advance. Send the receipt for what you bought with this advance.` };
   if (reading.kind === "other") return { action: "review", reason: "This doesn't look like a receipt or transfer.", spent: r };
+  if (text && evidenceScore(text, reading) < 3)
+    return { action: "review", reason: "The photo has the amount but little else a receipt would show (shop, date, reference).", spent: r };
   if (reading.date) {
     const paidDay = new Date(advance.paidAt * 1000).toISOString().slice(0, 10);
     if (reading.date < paidDay) return { action: "review", reason: `The receipt is dated ${reading.date}, before the advance was paid (${paidDay}).`, spent: r };

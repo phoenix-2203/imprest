@@ -140,7 +140,7 @@ export async function submitReceipt(d: Deps, staffId: number, receipt: Uint8Arra
     if (used) return { ok: false, message: "That receipt has already been used to retire another advance.", request: getRequest(d, r.id) };
   }
   d.db.prepare("UPDATE requests SET receipt_reading = ?, receipt_path = ?, receipt_ref = ? WHERE id = ?").run(JSON.stringify(stored), receiptPath, ref, r.id);
-  const verdict = judge(reading, { amount: r.amount, paidAt: r.paid_at ?? r.created_at }, claimed);
+  const verdict = judge(reading, { amount: r.amount, paidAt: r.paid_at ?? r.created_at }, claimed, text);
   if (verdict.action === "reject") return { ok: false, message: verdict.message, request: getRequest(d, r.id) };
   if (verdict.action === "review") {
     d.db.prepare("UPDATE requests SET status = 'review', review_reason = ?, receipt_amount = ? WHERE id = ?").run(verdict.reason, verdict.spent, r.id);
