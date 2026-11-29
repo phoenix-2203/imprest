@@ -1,0 +1,42 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { amountsIn, parseReading, judge, type Reading } from "../src/receipt.js";
+
+const TRANSFER = `MONEY MOVED!\nYou sent ₦27,300 to DANIEL ADEMOLA ADEBAYO\nShare Receipt`;
+const FUEL = `ABC FILLING STATION\nIbadan\n28/11/2026\nPMS 18.5L\nTOTAL N 1,800.00\nThank you`;
+const adv = { amount: 2000, paidAt: Date.parse("2026-11-28T06:27:00Z") / 1000 };
+const reading = (o: Partial<Reading>): Reading => ({ amount: 1800, date: "2026-11-28", payee: "ABC", kind: "receipt", source: "llm", ...o });
+
+test("finds money amounts in OCR text", () => {
+  assert.deepEqual(amountsIn(TRANSFER), [27300]);
+  assert.ok(amountsIn(FUEL).includes(1800));
+});
+
+test("trusts the model's amount only if it is really in the text", () => {
+  assert.equal(parseReading('{"amount": 1800, "date": "2026-11-28", "payee": "ABC", "kind": "receipt"}', FUEL).amount, 1800);
+  const lied = parseReading('{"amount": 1500, "kind": "receipt"}', FUEL);
+  assert.equal(lied.amount, 1800);
+  assert.equal(lied.source, "ocr");
+  assert.equal(parseReading("not json", TRANSFER).amount, 27300);
+});
+
+test("the test from 28 Nov: a ₦27,300 transfer can't retire a ₦2,000 advance as ₦1,500", () => {
+  const r = parseReading('{"amount": 27300, "payee": "DANIEL ADEMOLA ADEBAYO", "kind": "transfer"}', TRANSFER);
+  const v = judge(r, adv, 1500);
+  assert.equal(v.action, "reject");
+  assert.match((v as any).message, /27,300/);
+  assert.equal(judge(r, adv, null).action, "reject"); // more than the advance
+});
+
+test("a matching receipt retires", () => {
+  const v = judge(reading({}), adv, 1800);
+  assert.deepEqual(v.action, "retire");
+  assert.equal((v as any).spent, 1800);
+  assert.equal(judge(reading({}), adv, null).action, "retire");
+});
+
+test("unreadable, non-receipts and back-dated receipts go to the owner", () => {
+  assert.equal(judge(reading({ amount: null }), adv, 1800).action, "review");
+  assert.equal(judge(reading({ kind: "other" }), adv, null).action, "review");
+  assert.equal(judge(reading({ date: "2026-11-20" }), adv, null).action, "review");
+});
