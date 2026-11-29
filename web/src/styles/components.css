@@ -163,3 +163,16 @@
 .imp-dl dt { color: var(--ink-2); }
 .imp-dl dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .imp-hr { border: 0; border-top: 1px solid var(--rule); margin: 1.25rem 0; }
+
+/* ---------- traction, identity, named user (landing + proof) ---------- */
+.imp-traction { display: grid; gap: 0.75rem; }
+.imp-traction__head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.5rem 1rem; margin-top: 0.75rem; }
+.imp-traction__head h3 { margin: 0; }
+.imp-traction__none { background: var(--card); border: 1px dashed var(--field); border-radius: var(--r-card); padding: 1rem 1.1rem; margin: 0; }
+.imp-identity__head { display: flex; gap: 0.75rem; align-items: center; margin-bottom: 1rem; }
+.imp-identity__head svg { width: 36px; height: 36px; color: var(--green-700); flex: none; }
+.imp-identity code { overflow-wrap: anywhere; }
+.imp-case--empty { border-style: dashed; border-color: var(--field); }
+.imp-quote { margin: 1rem 0 0; font: italic 400 1.25rem/1.4 var(--font-display); }
+.imp-quote cite { display: block; font: 400 0.875rem var(--font-ui); color: var(--ink-2); margin-top: 0.4rem; }
+
