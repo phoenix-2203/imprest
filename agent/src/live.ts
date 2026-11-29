@@ -5,12 +5,14 @@ import { config } from "./config.js";
 import { loadSession, runAsAgent } from "./altana.js";
 import { requestQuote, reportSwap } from "./textile.js";
 import type { Deps } from "./engine.js";
+import { readReceipt } from "./receipt.js";
 
 /** The engine's dependencies wired to Celo mainnet, Textile and Altana. */
 export function liveDeps(db: DatabaseSync): Deps {
   return {
     db,
     bufferNaira: config.minCngnBuffer,
+    readReceipt: (bytes) => readReceipt(bytes),
     isTeam: (wallet) => config.teamWallets.includes(wallet.toLowerCase()),
     async readLimits(policy: Address, staff: Address) {
       const [s, left] = await Promise.all([
