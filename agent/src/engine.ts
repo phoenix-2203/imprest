@@ -4,7 +4,7 @@ import { policyAbi, toUnits, fromUnits, TOKENS } from "./chain.js";
 import { check, parseRequest, onchainId, memoHash, fmt, type Limits } from "./rules.js";
 import { conversionCalls, type Call, type FirmQuote } from "./textile.js";
 import { now, type Business, type PettyRequest, type Staff } from "./db.js";
-import { judge, type Reading } from "./receipt.js";
+import { judge, referenceIn, fingerprint, type Reading } from "./receipt.js";
 
 /** What the engine needs from the outside world; swapped for fakes in tests. */
 export type Deps = {
@@ -132,8 +132,14 @@ export async function submitReceipt(d: Deps, staffId: number, receipt: Uint8Arra
     return retire(d, staffId, receipt, claimed, receiptPath);
   }
   const reading = await d.readReceipt(receipt);
-  const { text: _text, ...stored } = reading;
-  d.db.prepare("UPDATE requests SET receipt_reading = ?, receipt_path = ? WHERE id = ?").run(JSON.stringify(stored), receiptPath, r.id);
+  const { text, ...stored } = reading;
+  // One receipt, one advance: refuse a receipt whose reference (or text) was already used anywhere.
+  const ref = referenceIn(text) ?? fingerprint(text);
+  if (ref) {
+    const used = d.db.prepare("SELECT id FROM requests WHERE receipt_ref = ? AND id != ?").get(ref, r.id);
+    if (used) return { ok: false, message: "That receipt has already been used to retire another advance.", request: getRequest(d, r.id) };
+  }
+  d.db.prepare("UPDATE requests SET receipt_reading = ?, receipt_path = ?, receipt_ref = ? WHERE id = ?").run(JSON.stringify(stored), receiptPath, ref, r.id);
   const verdict = judge(reading, { amount: r.amount, paidAt: r.paid_at ?? r.created_at }, claimed);
   if (verdict.action === "reject") return { ok: false, message: verdict.message, request: getRequest(d, r.id) };
   if (verdict.action === "review") {
