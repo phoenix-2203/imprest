@@ -186,11 +186,12 @@ async function dashboardView(me: any) {
         (s: any) => `<tr><td>${esc(s.name)}</td><td class=mono>${short(s.wallet)}</td><td>${naira(s.per_request)}</td><td>${naira(s.daily)}</td>
         <td>${s.linked ? "linked · " : ""}<button class=ghost data-copy="${esc(s.inviteLink)}">Copy Telegram invite</button>
           <button class=ghost data-copy="${esc(location.origin + s.webLink)}">Copy web link</button></td>
-        <td><button class=danger data-remove="${s.id}" data-wallet="${esc(s.wallet)}">Remove</button></td></tr>`,
+        <td><button class=ghost data-edit='${esc(JSON.stringify({ name: s.name, wallet: s.wallet, per: s.per_request, day: s.daily }))}'>Edit limits</button>
+          <button class=danger data-remove="${s.id}" data-wallet="${esc(s.wallet)}">Remove</button></td></tr>`,
       )
       .join("") || `<tr><td colspan=6 class=muted>No staff yet.</td></tr>`}
     </tbody></table>
-    <h2 style="margin-top:1.2rem">Add someone</h2>
+    <h2 style="margin-top:1.2rem" id=formTitle>Add someone</h2>
     <div class=row>
       <div><label>Name</label><input id=sName placeholder="Tunde"></div>
       <div><label>Their Celo wallet (MiniPay address)</label><input id=sWallet placeholder="0x…"></div>
@@ -224,6 +225,19 @@ async function dashboardView(me: any) {
       await navigator.clipboard.writeText(b.dataset.copy!);
       b.textContent = "Copied";
       setTimeout(() => (b.textContent = label), 1500);
+    };
+  });
+  document.querySelectorAll<HTMLButtonElement>("[data-edit]").forEach((b) => {
+    b.onclick = () => {
+      const p = JSON.parse(b.dataset.edit!);
+      $<HTMLInputElement>("#sName").value = p.name;
+      $<HTMLInputElement>("#sWallet").value = p.wallet;
+      $<HTMLInputElement>("#sWallet").readOnly = true;
+      $<HTMLInputElement>("#sPer").value = String(p.per);
+      $<HTMLInputElement>("#sDay").value = String(p.day);
+      $("#formTitle").textContent = `Edit ${p.name}'s limits`;
+      $("#add").textContent = "Save new limits on Celo";
+      $("#formTitle").scrollIntoView({ behavior: "smooth" });
     };
   });
   const add = $<HTMLButtonElement>("#add");
