@@ -1,4 +1,4 @@
-import { CELO, NATIVE_TOKEN, createClient, deserializeSession, serializeSession, type Signer } from "@altananetwork/sdk";
+import { CELO, NATIVE_TOKEN, agentPageUrl, createClient, deserializeSession, erc8004AgentCount, serializeSession, type Signer } from "@altananetwork/sdk";
 import { encodeFunctionData, getAddress, type Address } from "viem";
 import { $, api, ATTRIBUTION, erc20, esc, factoryAbi, fromUnits, header, naira, policyAbi, pub, short, TEXTILE_REACTOR, TOKENS, txLink, units } from "./shared";
 
@@ -106,6 +106,7 @@ function setupView() {
 
 async function fundAndActivateView(me: any) {
   const usdt = await pub.readContract({ address: TOKENS.USDT, abi: erc20, functionName: "balanceOf", args: [me.business.wallet] });
+  const celo = Number(await pub.getBalance({ address: me.business.wallet })) / 1e18;
   const policy = me.business.policy ?? (await pub.readContract({ address: cfg.factory, abi: factoryAbi, functionName: "policyOf", args: [me.business.wallet] }));
   const hasPolicy = !/^0x0+$/.test(policy);
   app.innerHTML = `
@@ -114,14 +115,15 @@ async function fundAndActivateView(me: any) {
     <ol class=steps>
       <li class=done>Business wallet created: <span class=mono>${esc(me.business.wallet)}</span></li>
       <li class="${usdt > 0n ? "done" : "now"}">Add USD₮ on Celo to that address (from MiniPay, an exchange, or the hackathon faucet). Balance: <b>${fromUnits(usdt).toFixed(2)} USD₮</b> <a href=# id=refresh>refresh</a></li>
-      <li class="${usdt > 0n ? "now" : ""}">Set your limits and switch the agent on.</li>
+      <li class="${usdt > 0n && celo >= 19 ? "now" : celo < 19 ? "now" : ""}">Add about <b>20 CELO</b> to the same address. Altana charges a one-time registration (about $1 in CELO, extra refunded) for your key and the agent's key. Balance: <b>${celo.toFixed(2)} CELO</b></li>
+      <li class="${usdt > 0n && celo >= 19 ? "now" : ""}">Set your limits and switch the agent on.</li>
     </ol>
     <div class=row>
       <div><label>Most the whole team can draw in a day (₦)</label><input id=floatCap type=number value=100000 min=1000></div>
       <div><label>Most USD₮ the agent may convert in a day</label><input id=usdtCap type=number value=100 min=1></div>
       <div><label>Ask me before paying more than (₦)</label><input id=approve type=number value=${me.business.approvalOver}></div>
     </div>
-    <p><button id=go ${usdt > 0n ? "" : "disabled"}>${hasPolicy ? "Switch the agent on" : "Create limits and switch the agent on"}</button></p>
+    <p><button id=go ${usdt > 0n && celo >= 15 ? "" : "disabled"}>${hasPolicy ? "Switch the agent on" : "Create limits and switch the agent on"}</button></p>
     <div id=out class=msg></div>
     <p class=muted style="font-size:.85rem">This creates your petty cash rules on Celo, lets them pay out cNGN from your wallet, and gives the agent a 30-day key that can only convert USD₮ (up to your daily cap) and pay staff through those rules. You can switch it off any time.</p>
   </div>`;
@@ -152,7 +154,9 @@ async function fundAndActivateView(me: any) {
       feeToken: TOKENS.USDT,
     });
     if (session.status !== "granted") throw new Error("Granting the agent's key failed. Try again.");
-    await api("/api/me/session", { method: "POST", token: store.token, body: JSON.stringify({ session: serializeSession(session) }) });
+    const ids = (session as any).agentIdentities as { agentId?: string }[] | undefined;
+    const agentId = ids?.find((x) => x?.agentId)?.agentId ?? null;
+    await api("/api/me/session", { method: "POST", token: store.token, body: JSON.stringify({ session: serializeSession(session), agentId }) });
     await render();
   });
 }
@@ -162,6 +166,13 @@ async function fundAndActivateView(me: any) {
 async function dashboardView(me: any) {
   const [usdt, cngn] = await Promise.all([TOKENS.USDT, TOKENS.cNGN].map((t) => pub.readContract({ address: t, abi: erc20, functionName: "balanceOf", args: [me.business.wallet] })));
   const celoBal = await pub.getBalance({ address: me.business.wallet });
+  const floatCap = fromUnits(await pub.readContract({ address: me.business.policy, abi: policyAbi, functionName: "floatDailyCap" }));
+  const ids = await erc8004AgentCount(CELO, me.business.wallet).catch(() => 0n);
+  const agentLink = me.business.agentId
+    ? `Agent <b>#${esc(me.business.agentId)}</b> · <a href="${esc(agentPageUrl(42220, me.business.agentId) ?? "#")}" target=_blank>view on 8004scan</a>`
+    : ids > 0n
+      ? `Registered (${ids} identity) · <a href="https://explorer.altana.network/" target=_blank>Altana explorer</a>`
+      : "Not registered yet: it registers itself on the first agent action.";
   const open = me.requests.filter((r: any) => r.status === "paid");
   const month = new Date().toISOString().slice(0, 7);
   app.innerHTML = `
@@ -222,6 +233,20 @@ async function dashboardView(me: any) {
       )
       .join("") || `<tr><td colspan=6 class=muted>Nothing yet.</td></tr>`}
     </tbody></table>
+  </div>
+  <div class=card>
+    <h2>Settings</h2>
+    <div class=row>
+      <div><label>Ask me before paying more than (₦)</label><input id=setApprove type=number min=0 value="${me.business.approvalOver}"></div>
+      <div><label>Most the whole team can draw in a day (₦)</label><input id=setCap type=number min=0 value="${floatCap}"></div>
+    </div>
+    <p><button id=saveSettings>Save settings</button></p><div id=setOut class=msg></div>
+    <p class=muted style="font-size:.82rem">The daily team cap is enforced by your rules contract on Celo (passkey needed to change it). The approval amount is checked by the agent before paying.</p>
+  </div>
+  <div class=card>
+    <h2>Agent identity</h2>
+    <p class=muted>Your store wallet is registered as an agent on Celo's ERC-8004 registry, so anyone can look it up before dealing with it.</p>
+    <p>${agentLink}</p>
   </div>
   <div class=card>
     <h2>Move money out</h2>
@@ -295,6 +320,17 @@ async function dashboardView(me: any) {
     const t = $<HTMLSelectElement>("#wToken").value;
     $<HTMLInputElement>("#wAmt").value = String(Math.floor(maxOf(t) * 1e6) / 1e6);
   };
+  const saveSettings = $<HTMLButtonElement>("#saveSettings");
+  saveSettings.onclick = busy(saveSettings, $("#setOut"), async () => {
+    const approvalOver = Number($<HTMLInputElement>("#setApprove").value);
+    const cap = Number($<HTMLInputElement>("#setCap").value);
+    await api("/api/me", { method: "PATCH", token: store.token, body: JSON.stringify({ approvalOver }) });
+    if (cap !== floatCap) {
+      await exec([{ to: me.business.policy, data: encodeFunctionData({ abi: policyAbi, functionName: "setFloatDailyCap", args: [units(cap)] }) }]);
+    }
+    $("#setOut").className = "msg";
+    $("#setOut").textContent = "Saved.";
+  });
   const wGo = $<HTMLButtonElement>("#wGo");
   wGo.onclick = busy(wGo, $("#wOut"), async () => {
     const token = $<HTMLSelectElement>("#wToken").value;

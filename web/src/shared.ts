@@ -16,6 +16,7 @@ export const policyAbi = parseAbi([
   "function setStaff(address who, uint128 perRequestCap, uint128 dailyCap, uint32 maxOpen)",
   "function removeStaff(address who)",
   "function setFloatDailyCap(uint128 cap)",
+  "function floatDailyCap() view returns (uint128)",
 ]);
 
 export const units = (n: number) => BigInt(Math.round(n * 1_000_000));
