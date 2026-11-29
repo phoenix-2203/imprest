@@ -1,4 +1,5 @@
 import "./style.css";
+import { chrome } from "./ui/chrome";
 import { createPublicClient, http, parseAbi, type Address } from "viem";
 import { celo } from "viem/chains";
 
@@ -37,14 +38,7 @@ export async function api<T = any>(path: string, init: RequestInit & { token?: s
   return body as T;
 }
 
+/** Old pages call header(); it now mounts the new site chrome. */
 export function header(active: string) {
-  const el = document.createElement("header");
-  el.className = "top";
-  el.innerHTML = `<a class=brand href="/">Imprest<span>.</span></a><nav>${[
-    ["/owner.html", "For owners"],
-    ["/proof.html", "Proof"],
-  ]
-    .map(([h, l]) => `<a href="${h}" ${active === h ? 'style="color:var(--ink)"' : ""}>${l}</a>`)
-    .join("")}</nav>`;
-  document.body.prepend(el);
+  chrome(active);
 }
