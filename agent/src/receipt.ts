@@ -32,22 +32,44 @@ export async function ocr(bytes: Uint8Array): Promise<string> {
 
 // ---------------------------------------------------------------- amounts straight from the text
 
-/** Every money-looking number in the text, e.g. "₦27,300.00", "N 1,500", "NGN2000". */
+const MONEY = /(?:₦|\bN(?:GN)?\s?)?\s?(\d{1,3}(?:[,\s]\d{3})+(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?)/g;
+const toNum = (raw: string) => Number(raw.replace(/[,\s]/g, ""));
+const sane = (n: number) => n >= 10 && n < 100_000_000;
+
+/**
+ * OCR often reads the ₦ sign as a digit ("₦27,300" -> "827,300" or "427,300"). When the text has
+ * no ₦ at all and a grouped number starts with 8 or 4 and is still validly grouped without it,
+ * the shorter number is what was printed.
+ */
+export function nairaSignFix(raw: string, text: string): number | null {
+  if (text.includes("₦")) return null;
+  const m = raw.match(/^([84])(\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?)$/);
+  return m ? toNum(m[2]) : null;
+}
+
+/** Every money-looking number in the text, e.g. "₦27,300.00", "N 1,500", "NGN2000", plus ₦-misread fixes. */
 export function amountsIn(text: string): number[] {
   const out = new Set<number>();
-  const re = /(?:₦|\bN(?:GN)?\s?)?\s?(\d{1,3}(?:[,\s]\d{3})+(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?)/g;
-  for (const m of text.matchAll(re)) {
-    const n = Number(m[1].replace(/[,\s]/g, ""));
-    if (n >= 10 && n < 100_000_000) out.add(n);
+  for (const m of text.matchAll(MONEY)) {
+    const n = toNum(m[1]);
+    if (sane(n)) out.add(n);
+    const fixed = nairaSignFix(m[1], text);
+    if (fixed != null && sane(fixed)) out.add(fixed);
   }
   return [...out];
 }
 
 /** The amount printed next to a money marker or "total"/"amount", as a fallback when the model can't be reached. */
 export function likelyTotal(text: string): number | null {
-  const lines = text.split(/\n/);
-  const keyed = lines.filter((l) => /total|amount|paid|sent|₦|NGN/i.test(l));
-  const nums = keyed.flatMap(amountsIn);
+  const keyed = text.split(/\n/).filter((l) => /total|amount|paid|sent|₦|NGN/i.test(l));
+  const nums: number[] = [];
+  for (const line of keyed) {
+    for (const m of line.matchAll(MONEY)) {
+      const fixed = nairaSignFix(m[1], text);
+      const n = fixed ?? toNum(m[1]);
+      if (sane(n)) nums.push(n);
+    }
+  }
   return nums.length ? Math.max(...nums) : null;
 }
 

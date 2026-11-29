@@ -56,3 +56,12 @@ test("a photo of just the number goes to the owner, a real receipt passes", () =
   assert.ok(evidenceScore(FUEL, reading({})) >= 3);
   assert.equal(judge(reading({}), adv, null, FUEL).action, "retire");
 });
+
+test("₦ read as 8 by OCR: 'You sent 827,300' is ₦27,300", () => {
+  const ocrText = "MONEY MOVED!\nYou sent 827,300 to DANIEL ADEMOLA ADEBAYO\nShare Receipt";
+  assert.ok(amountsIn(ocrText).includes(27300));
+  assert.equal(parseReading("garbled", ocrText).amount, 27300);
+  assert.equal(parseReading('{"amount": 27300, "kind": "transfer"}', ocrText).amount, 27300);
+  // a real ₦ in the text means no guessing
+  assert.equal(parseReading("x", "TOTAL ₦827,300").amount, 827300);
+});
