@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { amountsIn, parseReading, judge, referenceIn, fingerprint, type Reading } from "../src/receipt.js";
+import { amountsIn, parseReading, judge, referenceIn, fingerprint, evidenceScore, type Reading } from "../src/receipt.js";
 
 const TRANSFER = `MONEY MOVED!\nYou sent ₦27,300 to DANIEL ADEMOLA ADEBAYO\nShare Receipt`;
 const FUEL = `ABC FILLING STATION\nIbadan\n28/11/2026\nPMS 18.5L\nTOTAL N 1,800.00\nThank you`;
@@ -47,4 +47,12 @@ test("reads the receipt's own transaction reference", () => {
   assert.equal(referenceIn("TOTAL N 1,800"), null);
   assert.ok(fingerprint(FUEL));
   assert.equal(fingerprint(FUEL), fingerprint(FUEL.toUpperCase()));
+});
+
+test("a photo of just the number goes to the owner, a real receipt passes", () => {
+  const bare = "1800";
+  const r1 = { amount: 1800, date: null, payee: null, kind: "receipt" as const, source: "ocr" as const };
+  assert.equal(judge(r1, adv, null, bare).action, "review");
+  assert.ok(evidenceScore(FUEL, reading({})) >= 3);
+  assert.equal(judge(reading({}), adv, null, FUEL).action, "retire");
 });

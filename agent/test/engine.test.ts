@@ -103,7 +103,7 @@ const fakeReader = (text: string, amount: number | null, kind: "receipt" | "tran
 
 test("a read receipt that matches retires; the same receipt can't be used twice", async () => {
   const { deps } = world();
-  deps.readReceipt = fakeReader("SHOP A\nTransaction Ref: ABC12345\nTOTAL 1800", 1800);
+  deps.readReceipt = fakeReader("ABC FILLING STATION Bodija Ibadan\n28/11/2026\nTransaction Ref: ABC12345\nTOTAL PAID 1800 thank you", 1800);
   await ask(deps, 1, "2000 diesel");
   const ok = await submitReceipt(deps, 1, new Uint8Array([1]), "r1.jpg", null);
   assert.equal(ok.request?.status, "retired");
