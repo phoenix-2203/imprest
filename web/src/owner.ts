@@ -1,4 +1,4 @@
-import { CELO, NATIVE_TOKEN, agentPageUrl, createClient, deserializeSession, erc8004AgentCount, serializeSession, type Signer } from "@altananetwork/sdk";
+import { CELO, NATIVE_TOKEN, agentPageUrl, approvedSignatureCheckers, createClient, deserializeSession, erc8004AgentCount, keyHashForSessionOrKey, serializeSession, type Signer } from "@altananetwork/sdk";
 import { encodeFunctionData, getAddress, type Address } from "viem";
 import { $, api, ATTRIBUTION, erc20, esc, factoryAbi, fromUnits, header, naira, policyAbi, pub, short, TEXTILE_REACTOR, TOKENS, txLink, units } from "./shared";
 
@@ -152,6 +152,7 @@ async function fundAndActivateView(me: any) {
       permissions: agentPermissions(p, usdtCap),
       expiry: Math.floor(Date.now() / 1000) + 30 * 86400,
       feeToken: TOKENS.USDT,
+      x402Tokens: [TOKENS.USDT], // bills: lets the agent's key sign USD₮ payments to billers, inside the same daily cap
     });
     if (session.status !== "granted") throw new Error("Granting the agent's key failed. Try again.");
     const ids = (session as any).agentIdentities as { agentId?: string }[] | undefined;
@@ -247,6 +248,11 @@ async function dashboardView(me: any) {
     <h2>Agent identity</h2>
     <p class=muted>Your store wallet is registered as an agent on Celo's ERC-8004 registry, so anyone can look it up before dealing with it.</p>
     <p>${agentLink}</p>
+  </div>
+  <div class=card>
+    <h2>Bills: airtime and light</h2>
+    <p class=muted>Staff can buy airtime and prepaid electricity from the Telegram menu. The float pays the biller directly through AbaPay in USD₮, inside the same limits, approval amount and daily USD₮ cap as cash. The biller's confirmation is the receipt.</p>
+    <div id=billsBox class=muted>Checking…</div><div id=billsOut class=msg></div>
   </div>
   <div class=card>
     <h2>Move money out</h2>
@@ -349,6 +355,24 @@ async function dashboardView(me: any) {
     $("#wOut").className = "msg";
     $("#wOut").innerHTML = `Sent. ${txLink(hash, "View on Celoscan")} <a href=# onclick="location.reload()">Refresh balances</a>`;
   });
+  // Bills need the agent's key to be allowed to sign USD₮ payment authorisations (ERC-1271, checked by the token).
+  void (async () => {
+    const box = $("#billsBox");
+    if (!me.business.live) return (box.textContent = "Switch the agent on first.");
+    const stored = await api("/api/me/session-json", { token: store.token }).catch(() => null);
+    if (!stored) return (box.textContent = "Switch the agent on first.");
+    const session = deserializeSession(stored, agentSigner(me.sessionKey));
+    const checkers = await approvedSignatureCheckers(pub as any, me.business.wallet, keyHashForSessionOrKey(session)).catch(() => [] as readonly Address[]);
+    if (checkers.some((c) => c.toLowerCase() === TOKENS.USDT.toLowerCase())) return (box.innerHTML = "<b>✓ On.</b> Staff see 📱 Buy airtime and 💡 Pay for light in /menu.");
+    box.innerHTML = `<button id=billsOn>Enable bills</button> <span style="font-size:.85rem">One passkey confirmation.</span>`;
+    const btn = $<HTMLButtonElement>("#billsOn");
+    btn.onclick = busy(btn, $("#billsOut"), async () => {
+      const a = await unlock();
+      const r = await client.approveSignatureChecker({ wallet: a.wallet, signer: a.signer, session, checker: TOKENS.USDT, feeToken: TOKENS.USDT });
+      if (r.status !== "CONFIRMED") throw new Error("That didn't go through. Try again.");
+      box.innerHTML = "<b>✓ On.</b> Staff see 📱 Buy airtime and 💡 Pay for light in /menu.";
+    });
+  })();
   const rev = $<HTMLButtonElement>("#revoke");
   rev.onclick = busy(rev, $("#revOut"), async () => {
     const a = await unlock();
