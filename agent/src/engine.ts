@@ -1,7 +1,7 @@
 import { encodeFunctionData, keccak256, concat, toHex, type Address, type Hex } from "viem";
 import type { DatabaseSync } from "node:sqlite";
 import { policyAbi, toUnits, fromUnits, TOKENS } from "./chain.js";
-import { check, parseRequest, onchainId, memoHash, fmt, type Limits } from "./rules.js";
+import { check, parseRequest, type Category, onchainId, memoHash, fmt, type Limits } from "./rules.js";
 import { conversionCalls, type Call, type FirmQuote } from "./textile.js";
 import { now, type Business, type PettyRequest, type Staff } from "./db.js";
 import { judge, referenceIn, fingerprint, type Reading } from "./receipt.js";
@@ -50,8 +50,9 @@ function logTx(d: Deps, hash: Hex, businessId: number, kind: string, detail: str
 }
 
 /** A staff member asks. Returns what to tell them; pays straight away when no approval is needed. */
-export async function ask(d: Deps, staffId: number, text: string): Promise<Outcome> {
-  const parsed = parseRequest(text);
+export async function ask(d: Deps, staffId: number, text: string, category?: Category): Promise<Outcome> {
+  const found = parseRequest(text);
+  const parsed = found && category ? { ...found, category } : found;
   if (!parsed) return { ok: false, message: 'Tell me the amount and what it\'s for, e.g. "8000 diesel for generator".' };
   const s = getStaff(d, staffId);
   const b = getBusiness(d, s.business_id);
