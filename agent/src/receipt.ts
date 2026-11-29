@@ -35,7 +35,7 @@ export async function paidOcr(bytes: Uint8Array): Promise<string> {
   const body = JSON.stringify({ image: Buffer.from(bytes).toString("base64") });
   const { stdout } = await run(
     "buy",
-    ["curl", "--token", "USDT", "--max-amount", "0.01", "-X", "POST", "https://agent402.tools/api/image-ocr", "-H", "content-type: application/json", "-d", body],
+    ["curl", "--token", process.env.OCR_TOKEN || "USDC", "--max-amount", "0.01", "-X", "POST", "https://agent402.tools/api/image-ocr", "-H", "content-type: application/json", "-d", body],
     { timeout: 120_000, maxBuffer: 5_000_000 },
   );
   const json = JSON.parse(stdout.slice(stdout.indexOf("{")));
@@ -47,12 +47,16 @@ export async function paidOcr(bytes: Uint8Array): Promise<string> {
 export async function ocr(bytes: Uint8Array): Promise<string> {
   if ((process.env.OCR_PROVIDER ?? "agent402") === "agent402") {
     try {
-      return await paidOcr(bytes);
+      const text = await paidOcr(bytes);
+      console.log(`[receipt] read by Agent402 OCR (paid $0.006 over x402), ${text.length} chars`);
+      return text;
     } catch (e: any) {
-      console.error("paid OCR failed, reading locally:", e?.message ?? e);
+      console.error("[receipt] paid OCR failed, reading locally:", String(e?.stderr || e?.message || e).slice(0, 300));
     }
   }
-  return localOcr(bytes);
+  const text = await localOcr(bytes);
+  console.log(`[receipt] read by local OCR, ${text.length} chars`);
+  return text;
 }
 
 // ---------------------------------------------------------------- amounts straight from the text
