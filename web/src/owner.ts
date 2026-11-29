@@ -223,6 +223,16 @@ async function dashboardView(me: any) {
     </tbody></table>
   </div>
   <div class=card>
+    <h2>Move money out</h2>
+    <p class=muted>Send from the store wallet to any Celo address, e.g. your MiniPay. Needs your passkey.</p>
+    <div class=row>
+      <div><label>Token</label><select id=wToken><option value=USDT>USD₮</option><option value=cNGN>cNGN</option><option value=CELO>CELO</option></select></div>
+      <div><label>Amount</label><input id=wAmt type=number min=0 step=any placeholder="e.g. 1.5"></div>
+      <div><label>To address</label><input id=wTo placeholder="0x…"></div>
+    </div>
+    <p><button id=wGo>Send</button></p><div id=wOut class=msg></div>
+  </div>
+  <div class=card>
     <h2>Switch the agent off</h2>
     <p class=muted>Revokes the agent's key on Celo in one transaction. It can't convert or pay anything after this. Your money stays in your wallet.</p>
     <button class=danger id=revoke ${me.business.live ? "" : "disabled"}>Revoke the agent now</button><div id=revOut class=msg></div>
@@ -268,6 +278,26 @@ async function dashboardView(me: any) {
       await api(`/api/me/staff/${b.dataset.remove}`, { method: "DELETE", token: store.token });
       await render();
     });
+  });
+  const wGo = $<HTMLButtonElement>("#wGo");
+  wGo.onclick = busy(wGo, $("#wOut"), async () => {
+    const token = $<HTMLSelectElement>("#wToken").value;
+    const amount = Number($<HTMLInputElement>("#wAmt").value);
+    const to = getAddress($<HTMLInputElement>("#wTo").value.trim());
+    if (!(amount > 0)) throw new Error("Enter an amount");
+    if (to.toLowerCase() === me.business.wallet.toLowerCase()) throw new Error("That's the store wallet itself");
+    let hash: string;
+    if (token === "CELO") {
+      const a = await unlock();
+      const r = await client.execute({ wallet: a.wallet, signer: a.signer, calls: [{ to, value: BigInt(Math.round(amount * 1e18)), data: "0x" }] });
+      if (r.status !== "CONFIRMED") throw new Error(`Transaction ${r.status.toLowerCase()}`);
+      hash = r.transactionHash!;
+    } else {
+      const addr = token === "USDT" ? TOKENS.USDT : TOKENS.cNGN;
+      hash = await exec([{ to: addr, data: encodeFunctionData({ abi: erc20, functionName: "transfer", args: [to, units(amount)] }) }]);
+    }
+    $("#wOut").className = "msg";
+    $("#wOut").innerHTML = `Sent. ${txLink(hash, "View on Celoscan")}`;
   });
   const rev = $<HTMLButtonElement>("#revoke");
   rev.onclick = busy(rev, $("#revOut"), async () => {
