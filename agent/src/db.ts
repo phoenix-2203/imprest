@@ -122,6 +122,9 @@ export function openDb(dataDir: string, file = "imprest.db"): DatabaseSync {
       db.exec(`ALTER TABLE requests ADD COLUMN ${col}`);
     } catch {}
   }
+  try {
+    db.exec("ALTER TABLE txlog ADD COLUMN verified INTEGER"); // 1 = confirmed via a paid x402 RPC call on buy
+  } catch {}
   return db;
 }
 

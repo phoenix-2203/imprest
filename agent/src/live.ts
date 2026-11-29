@@ -6,6 +6,7 @@ import { loadSession, runAsAgent } from "./altana.js";
 import { requestQuote, reportSwap } from "./textile.js";
 import type { Deps } from "./engine.js";
 import { readReceipt } from "./receipt.js";
+import { confirmOnchain } from "./x402.js";
 
 /** The engine's dependencies wired to Celo mainnet, Textile and Altana. */
 export function liveDeps(db: DatabaseSync): Deps {
@@ -13,6 +14,7 @@ export function liveDeps(db: DatabaseSync): Deps {
     db,
     bufferNaira: config.minCngnBuffer,
     readReceipt: (bytes) => readReceipt(bytes),
+    confirmTx: process.env.X402_CONFIRM === "off" ? undefined : (hash) => confirmOnchain(hash),
     isTeam: (wallet) => config.teamWallets.includes(wallet.toLowerCase()),
     async readLimits(policy: Address, staff: Address) {
       const [s, left] = await Promise.all([

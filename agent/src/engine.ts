@@ -19,6 +19,8 @@ export type Deps = {
   isTeam?: (businessWallet: string) => boolean;
   /** Reads a receipt photo (OCR + model). Without it, the staff member's typed amount is taken as is. */
   readReceipt?: (bytes: Uint8Array) => Promise<Reading & { text: string }>;
+  /** Independent onchain confirmation (paid x402 RPC on buy). Runs after the reply; never blocks staff. */
+  confirmTx?: (hash: Hex) => Promise<boolean>;
 };
 
 export type Outcome = { ok: boolean; message: string; request?: PettyRequest };
@@ -32,6 +34,14 @@ function logTx(d: Deps, hash: Hex, businessId: number, kind: string, detail: str
   d.db
     .prepare("INSERT OR IGNORE INTO txlog (hash, business_id, kind, detail, counterparty, team, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
     .run(hash, businessId, kind, detail, counterparty, team, now());
+  if (d.confirmTx && kind !== "convert") {
+    d.confirmTx(hash)
+      .then((ok) => {
+        d.db.prepare("UPDATE txlog SET verified = ? WHERE hash = ?").run(ok ? 1 : 0, hash);
+        console.log(`[x402] ${kind} ${hash.slice(0, 10)} ${ok ? "confirmed" : "NOT confirmed"} via Chainstack on buy ($0.01 USD₮)`);
+      })
+      .catch((e) => console.error(`[x402] confirm failed for ${hash.slice(0, 10)}:`, String(e?.stderr || e?.code || "error").slice(0, 160)));
+  }
 }
 
 /** A staff member asks. Returns what to tell them; pays straight away when no approval is needed. */
