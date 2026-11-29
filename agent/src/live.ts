@@ -2,7 +2,8 @@ import type { Address, Hex } from "viem";
 import type { DatabaseSync } from "node:sqlite";
 import { erc20Abi, policyAbi, publicClient, TOKENS } from "./chain.js";
 import { config } from "./config.js";
-import { loadSession, runAsAgent } from "./altana.js";
+import { loadSession, runAsAgent, payX402 } from "./altana.js";
+import { billUrl, parseBillReceipt } from "./bills.js";
 import { requestQuote, reportSwap } from "./textile.js";
 import type { Deps } from "./engine.js";
 import { readReceipt } from "./receipt.js";
@@ -30,6 +31,11 @@ export function liveDeps(db: DatabaseSync): Deps {
     quote: (taker, buyAmount) =>
       requestQuote({ apiKey: config.textileApiKey(), taker, sellToken: TOKENS.USDT, buyToken: TOKENS.cNGN, buyAmount }),
     reportSwap: (q, tx: Hex) => reportSwap(config.textileApiKey(), q.rfqId, tx),
+    async payBill(business, bill) {
+      const { status, body } = await payX402(loadSession(business.wallet, business.session_json!), billUrl(bill));
+      if (status === 402) throw new Error(`x402 payment refused: ${JSON.stringify(body).slice(0, 200)}`);
+      return parseBillReceipt(body);
+    },
     run: (business, calls) => runAsAgent(loadSession(business.wallet, business.session_json!), calls),
   };
 }
