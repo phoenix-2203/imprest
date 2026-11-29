@@ -8,6 +8,7 @@ Wants=network-online.target
 
 [Service]
 User=imprest
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
 WorkingDirectory=/home/imprest/imprest/agent
 ExecStart=/usr/bin/npx tsx src/index.ts
 Restart=always
