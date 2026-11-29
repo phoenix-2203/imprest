@@ -21,13 +21,38 @@ export type Verdict =
 // ---------------------------------------------------------------- OCR (on this machine, free)
 
 let worker: any;
-export async function ocr(bytes: Uint8Array): Promise<string> {
+async function localOcr(bytes: Uint8Array): Promise<string> {
   if (!worker) {
     const { createWorker } = await import("tesseract.js");
     worker = await createWorker("eng");
   }
   const { data } = await worker.recognize(Buffer.from(bytes));
   return String(data.text ?? "");
+}
+
+/** Agent402's Image OCR, paid per call ($0.006) over x402 from Imprest's buy wallet. */
+export async function paidOcr(bytes: Uint8Array): Promise<string> {
+  const body = JSON.stringify({ image: Buffer.from(bytes).toString("base64") });
+  const { stdout } = await run(
+    "buy",
+    ["curl", "--token", "USDT", "--max-amount", "0.01", "-X", "POST", "https://agent402.tools/api/image-ocr", "-H", "content-type: application/json", "-d", body],
+    { timeout: 120_000, maxBuffer: 5_000_000 },
+  );
+  const json = JSON.parse(stdout.slice(stdout.indexOf("{")));
+  if (typeof json?.text !== "string") throw new Error(`OCR reply without text: ${stdout.slice(0, 200)}`);
+  return json.text;
+}
+
+/** Paid OCR first (OCR_PROVIDER=agent402, the default); the local engine if it fails or is switched off. */
+export async function ocr(bytes: Uint8Array): Promise<string> {
+  if ((process.env.OCR_PROVIDER ?? "agent402") === "agent402") {
+    try {
+      return await paidOcr(bytes);
+    } catch (e: any) {
+      console.error("paid OCR failed, reading locally:", e?.message ?? e);
+    }
+  }
+  return localOcr(bytes);
 }
 
 // ---------------------------------------------------------------- amounts straight from the text
@@ -172,7 +197,7 @@ export async function readReceipt(bytes: Uint8Array, complete = buyCompletion): 
   const text = await ocr(bytes);
   let reply = "";
   try {
-    reply = await complete(readingPrompt(text));
+    if (process.env.RECEIPT_MODEL !== "off") reply = await complete(readingPrompt(text));
   } catch (e: any) {
     console.error("receipt model call failed:", e?.message ?? e);
   }
