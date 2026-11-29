@@ -19,6 +19,8 @@ export type Deps = {
   isTeam?: (businessWallet: string) => boolean;
   /** Reads a receipt photo (OCR + model). Without it, the staff member's typed amount is taken as is. */
   readReceipt?: (bytes: Uint8Array) => Promise<Reading & { text: string }>;
+  /** cNGN transfers in a transaction, for retiring an advance with an onchain payment instead of a photo. */
+  readTransfers?: (hash: Hex) => Promise<{ transfers: { from: string; to: string; amount: number }[]; time: number; ok: boolean }>;
   /** Independent onchain confirmation (paid x402 RPC on buy). Runs after the reply; never blocks staff. */
   confirmTx?: (hash: Hex) => Promise<boolean>;
 };
@@ -215,4 +217,29 @@ export async function retire(d: Deps, staffId: number, receipt: Uint8Array, spen
     message: change > 0 ? `Retired. Please return ₦${fmt(change)} change to the float.` : "Retired. Thank you.",
     request: getRequest(d, r.id),
   };
+}
+
+/**
+ * Retire with a transaction hash: the staff member paid the vendor in cNGN onchain. The chain itself
+ * proves who paid, whom, how much and when, so no photo is needed.
+ */
+export async function retireWithTx(d: Deps, staffId: number, hash: Hex): Promise<Outcome> {
+  const r = openAdvance(d, staffId);
+  if (!r) return { ok: false, message: "You have no open advance to retire." };
+  if (!d.readTransfers) return { ok: false, message: "Retiring with a transaction isn't available here." };
+  const ref = `tx:${hash.toLowerCase()}`;
+  if (d.db.prepare("SELECT id FROM requests WHERE receipt_ref = ?").get(ref)) return { ok: false, message: "That transaction has already been used to retire an advance." };
+  const s = getStaff(d, staffId);
+  const b = getBusiness(d, r.business_id);
+  const { transfers, time, ok } = await d.readTransfers(hash);
+  if (!ok) return { ok: false, message: "That transaction failed onchain." };
+  const mine = transfers.filter(
+    (t) => t.from.toLowerCase() === s.wallet.toLowerCase() && ![b.wallet, b.policy ?? ""].map((x) => x.toLowerCase()).includes(t.to.toLowerCase()),
+  );
+  if (!mine.length) return { ok: false, message: "I can't see a cNGN payment from your wallet to a vendor in that transaction." };
+  if (time < (r.paid_at ?? r.created_at)) return { ok: false, message: "That payment was made before this advance was paid." };
+  const spent = Math.round(mine.reduce((n, t) => n + t.amount, 0) * 100) / 100;
+  if (spent > r.amount) return { ok: false, message: `That payment is ₦${fmt(spent)}, more than your ₦${fmt(r.amount)} advance.` };
+  d.db.prepare("UPDATE requests SET receipt_ref = ?, receipt_reading = ? WHERE id = ?").run(ref, JSON.stringify({ amount: spent, kind: "onchain", payee: mine[0].to, date: new Date(time * 1000).toISOString().slice(0, 10) }), r.id);
+  return retire(d, staffId, new TextEncoder().encode(ref), spent, "", r.id);
 }
