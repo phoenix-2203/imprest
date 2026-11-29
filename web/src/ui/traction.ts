@@ -1,0 +1,105 @@
+import { api } from "../api";
+import { FACTS, agentPage } from "../content/facts";
+import { CASE_STUDY } from "../content/case-study";
+import { addrA, copyBtn, esc, naira, short, txA, day } from "./money";
+import { icon } from "./icons";
+
+export type ProofTx = { hash: string; kind: string; detail: string | null; counterparty: string | null; team: number; verified: number | null; created_at: number; business: string | null };
+export type ProofStore = { name: string; wallet: string; agentId: string | null; live: boolean; team: boolean; since: number };
+export type Proof = { businesses: number; staffPaid: number; paidChecks: number; transactions: ProofTx[]; stores?: ProofStore[]; attribution?: string | null };
+
+export type Tally = { tx: number; payouts: number; paidNaira: number; staff: number; conversions: number; retirements: number; bills: number; x402: number; stores: number };
+
+let cached: Promise<Proof> | null = null;
+export const getProof = () => (cached ??= api<Proof>("/api/proof"));
+
+const nairaIn = (s: string | null) => Number((s ?? "").match(/₦\s?([\d,.]+)/)?.[1]?.replace(/,/g, "") ?? 0);
+
+/** Counts real users and our own tests separately. Never merged. */
+export function tally(p: Proof): { real: Tally; team: Tally } {
+  const make = (team: boolean): Tally => {
+    const rows = p.transactions.filter((t) => !!t.team === team);
+    const payouts = rows.filter((t) => t.kind === "disburse");
+    return {
+      tx: rows.length,
+      payouts: payouts.length,
+      paidNaira: payouts.reduce((n, t) => n + nairaIn(t.detail), 0),
+      staff: new Set(payouts.map((t) => t.counterparty?.toLowerCase()).filter(Boolean)).size,
+      conversions: rows.filter((t) => t.kind === "convert").length,
+      retirements: rows.filter((t) => t.kind === "retire").length,
+      bills: rows.filter((t) => t.kind === "bill").length,
+      x402: rows.filter((t) => t.verified === 1).length,
+      stores: (p.stores ?? []).filter((s) => s.team === team && s.live).length,
+    };
+  };
+  return { real: make(false), team: make(true) };
+}
+
+const kpi = (label: string, value: string, sub?: string) =>
+  `<div class="imp-kpi"><dt>${label}</dt><dd>${value}${sub ? `<small>${sub}</small>` : ""}</dd></div>`;
+
+/** The traction strip: real users first, team tests on their own line. */
+export function tractionHtml(p: Proof) {
+  const { real, team } = tally(p);
+  const row = (t: Tally, who: string) => `
+    <dl class="imp-kpis" aria-label="${who}">
+      ${kpi("Tagged transactions on Celo", String(t.tx))}
+      ${kpi("Paid to staff in cNGN", naira(t.paidNaira), `${t.payouts} payout${t.payouts === 1 ? "" : "s"} · ${t.staff} ${t.staff === 1 ? "person" : "people"}`)}
+      ${kpi("Textile FX conversions", String(t.conversions), "USD₮ → cNGN")}
+      ${kpi("Advances retired", String(t.retirements), "closed with a receipt")}
+      ${kpi("Confirmed via x402 on buy", String(t.x402), "paid RPC check per tx")}
+    </dl>`;
+  return `
+  <div class="imp-traction">
+    <div class="imp-traction__head"><h3>Real users</h3><span class="imp-tag imp-tag--ok">${real.stores} store${real.stores === 1 ? "" : "s"} live</span></div>
+    ${real.tx ? row(real, "Real users") : `<p class="imp-muted imp-traction__none">No real-user transactions yet. The first stores are onboarding now; they will show here, and on the proof page, the moment they happen.</p>`}
+    <div class="imp-traction__head"><h3>Team tests</h3><span class="imp-tag">labelled “team”, never counted above</span></div>
+    ${row(team, "Team tests")}
+    <p class="imp-small imp-muted">Live from <a href="/proof.html">the proof page</a>. Each line there links to its transaction on Celoscan.</p>
+  </div>`;
+}
+
+/** The named user, or an honest empty state. */
+export function caseStudyHtml(p: Proof) {
+  const real = (p.stores ?? []).filter((s) => !s.team && s.live);
+  if (CASE_STUDY) {
+    const c = CASE_STUDY;
+    return `<article class="imp-card imp-case">
+      <p class="imp-eyebrow">Named user</p>
+      <h3>${esc(c.business)} · ${esc(c.place)}</h3>
+      <p>${esc(c.uses)}</p>
+      <dl class="imp-dl"><dt>Staff on Imprest</dt><dd>${c.staff}</dd><dt>What changed</dt><dd>${esc(c.changed)}</dd><dt>Their store wallet</dt><dd>${addrA(c.wallet)}</dd></dl>
+      ${c.quote ? `<blockquote class="imp-quote">“${esc(c.quote.text)}”<cite>${esc(c.quote.who)}</cite></blockquote>` : ""}
+    </article>`;
+  }
+  return `<article class="imp-card imp-case imp-case--empty">
+    <p class="imp-eyebrow">Named user</p>
+    <h3>First stores onboarding</h3>
+    <p class="imp-muted">${real.length ? `${real.length} store${real.length === 1 ? " is" : "s are"} live outside the team. Their story goes here once they've agreed to be named; until then we only show their transactions, on the proof page.` : "No store outside the team is live yet. We won't put a made-up testimonial here: the first real business appears with its name, its staff count and links to its own transactions, once they agree."}</p>
+  </article>`;
+}
+
+/** The agent identity card: ERC-8004 ids, the Altana wallet and the attribution tag, each checkable. */
+export function identityHtml(p: Proof) {
+  const stores = p.stores ?? [];
+  const withId = stores.filter((s) => s.agentId);
+  const tag = p.attribution ?? FACTS.attribution;
+  const first = withId.find((s) => !s.team) ?? withId[0];
+  return `<article class="imp-card imp-identity">
+    <div class="imp-identity__head">${icon("bot")}<div><p class="imp-eyebrow" style="margin:0">Agent identity</p><h3 style="margin:0">Imprest, registered on ERC-8004</h3></div></div>
+    <dl class="imp-dl">
+      <dt>ERC-8004</dt><dd>${
+        withId.length
+          ? withId.map((s) => `<a href="${agentPage(s.agentId!)}" target="_blank" rel="noopener">Agent #${esc(s.agentId)}</a>${s.team ? ' <span class="imp-tag">team</span>' : ""}`).join(" · ")
+          : "Each store wallet registers on its first agent action."
+      } <span class="imp-muted imp-small">(registry ${addrA(FACTS.erc8004Registry)})</span></dd>
+      <dt>Self Agent ID</dt><dd class="imp-muted">Not registered yet.</dd>
+      <dt>Altana wallet</dt><dd>${first ? `${addrA(first.wallet)}${first.team ? ' <span class="imp-tag">team</span>' : ""}` : addrA(FACTS.teamStore.wallet) + ' <span class="imp-tag">team</span>'} <span class="imp-muted imp-small">one per store, the owner holds the only admin key</span></dd>
+      <dt>Attribution tag</dt><dd><code>${esc(tag)}</code> ${copyBtn(tag, "Copy")}<br><span class="imp-muted imp-small">on every transaction (ERC-8021); the proof page checks each one</span></dd>
+      <dt>Stores</dt><dd>${stores.filter((s) => s.live).length} live · first ${stores[0] ? day(stores[0].since) : "–"}</dd>
+    </dl>
+  </article>`;
+}
+
+export const shortHash = short;
+export { txA };
