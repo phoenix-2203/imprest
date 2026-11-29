@@ -127,13 +127,15 @@ const CENCORI = "https://gateway.usebuy.ai/cencori/v1/chat/completions";
 
 /** One chat completion on Cencori through the buy CLI, paid in USD₮ from Imprest's buy wallet. */
 export async function buyCompletion(prompt: string): Promise<string> {
-  const body = JSON.stringify({ model: "maximo-atlas-1.3", max_tokens: 256, temperature: 0, messages: [{ role: "user", content: prompt }] });
+  const model = process.env.RECEIPT_MODEL || "maximo-atlas-1.3";
+  const body = JSON.stringify({ model, max_tokens: 256, temperature: 0, messages: [{ role: "user", content: prompt }] });
   const { stdout } = await run(
     "buy",
     ["curl", "--token", "USDT", "--max-amount", "0.02", "-X", "POST", CENCORI, "-H", "content-type: application/json", "-d", body],
     { timeout: 200_000, maxBuffer: 1_000_000 },
   );
   const json = JSON.parse(stdout.slice(stdout.indexOf("{")));
+  if (json?.error) throw new Error(`model ${model}: ${json.error.message ?? JSON.stringify(json.error)}`);
   return String(json?.choices?.[0]?.message?.content ?? "");
 }
 
