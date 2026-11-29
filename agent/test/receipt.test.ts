@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { amountsIn, parseReading, judge, type Reading } from "../src/receipt.js";
+import { amountsIn, parseReading, judge, referenceIn, fingerprint, type Reading } from "../src/receipt.js";
 
 const TRANSFER = `MONEY MOVED!\nYou sent ₦27,300 to DANIEL ADEMOLA ADEBAYO\nShare Receipt`;
 const FUEL = `ABC FILLING STATION\nIbadan\n28/11/2026\nPMS 18.5L\nTOTAL N 1,800.00\nThank you`;
@@ -39,4 +39,12 @@ test("unreadable, non-receipts and back-dated receipts go to the owner", () => {
   assert.equal(judge(reading({ amount: null }), adv, 1800).action, "review");
   assert.equal(judge(reading({ kind: "other" }), adv, null).action, "review");
   assert.equal(judge(reading({ date: "2026-11-20" }), adv, null).action, "review");
+});
+
+test("reads the receipt's own transaction reference", () => {
+  assert.equal(referenceIn("Session ID\n100004251128063012345678901234"), "nibss:100004251128063012345678901234");
+  assert.equal(referenceIn("Transaction Ref: OPY-88213XK"), "ref:OPY-88213XK");
+  assert.equal(referenceIn("TOTAL N 1,800"), null);
+  assert.ok(fingerprint(FUEL));
+  assert.equal(fingerprint(FUEL), fingerprint(FUEL.toUpperCase()));
 });
