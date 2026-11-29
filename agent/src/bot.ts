@@ -8,6 +8,7 @@ import { ask, decide, submitReceipt, decideReceipt, getRequest, retireWithTx, ty
 import { changeOwed, scanChangeReturns } from "./onchain.js";
 import { InputFile } from "grammy";
 import { fmt } from "./rules.js";
+import { installMenu, staffMenu } from "./menu.js";
 import type { Business, PettyRequest, Staff } from "./db.js";
 
 const NAIRA_PER_USD = Number(process.env.NAIRA_PER_USD ?? "1440"); // rough, for the low-float warning only
@@ -72,6 +73,10 @@ export function makeBot(deps: Deps): Bot {
       if (b.owner_tg_id && r.receipt_path) {
         await bot.api.sendPhoto(b.owner_tg_id, new InputFile(readFileSync(r.receipt_path)), { caption, reply_markup: r.receipt_amount != null ? kb : undefined }).catch(() => tellOwner(b, caption, kb));
       } else await tellOwner(b, caption, kb);
+    } else if (r.status === "retired" && r.bill_json) {
+      const token = (JSON.parse(r.receipt_reading ?? "{}") as { token?: string }).token;
+      await tellOwner(b, `${s.name} paid a bill from the float: ${r.purpose}.${token ? `\nToken: ${token}` : ""}${r.pay_tx ? `\n${tx(r.pay_tx)}` : ""}`);
+      await warnIfLow(b);
     } else if (r.status === "retired") {
       // Every receipt reaches the owner's eyes, not just the doubtful ones.
       const change = r.amount - (r.receipt_amount ?? 0);
@@ -90,7 +95,7 @@ export function makeBot(deps: Deps): Bot {
       const b = db.prepare("SELECT * FROM businesses WHERE owner_token = ?").get(arg.slice(2)) as Business | undefined;
       if (!b) return ctx.reply("That owner link isn't valid.");
       db.prepare("UPDATE businesses SET owner_tg_id = ? WHERE id = ?").run(me, b.id);
-      return ctx.reply(`You're set as the owner of ${b.name}. I'll ask you before paying anything above ₦${fmt(b.approval_over)}, and tell you about every payment.\n\n/float shows the float and today's spending.\n/report gets this month's petty cash book.`);
+      return ctx.reply(`You're set as the owner of ${b.name}. I'll ask you before paying anything above ₦${fmt(b.approval_over)}, and tell you about every payment.\n\nTap below any time, or use /float and /report.`, { reply_markup: ownerMenu() });
     }
     if (arg.startsWith("s_")) {
       const s = db.prepare("SELECT * FROM staff WHERE invite_token = ?").get(arg.slice(2)) as Staff | undefined;
@@ -99,39 +104,61 @@ export function makeBot(deps: Deps): Bot {
       db.prepare("UPDATE staff SET tg_id = ? WHERE id = ?").run(me, s.id);
       const b = business(s.business_id);
       return ctx.reply(
-        `Hi ${s.name}, you're on ${b.name}'s petty cash. Up to ₦${fmt(s.per_request)} per request, ₦${fmt(s.daily)} a day.\n\nJust type what you need, e.g. "8000 diesel for generator". I'll send cNGN to your wallet.\nAfter spending, send a photo of the receipt. I read the amount myself (add it as a caption if you like, and I'll check it matches). Paid the vendor in cNGN? Just send me the transaction hash instead.\n\n/limits shows what you have left today.`,
+        `Hi ${s.name}, you're on ${b.name}'s petty cash: up to ₦${fmt(s.per_request)} per request, ₦${fmt(s.daily)} a day.\n\nTap what you need below. Cash goes to your wallet in cNGN; airtime and light are paid straight to the biller. After spending cash, send a photo of the receipt.\n\n/menu brings these buttons back any time.`,
+        { reply_markup: menuFor(s) },
       );
     }
     return ctx.reply("Imprest runs petty cash for small businesses. Ask your employer for your invite link.");
   });
 
+  async function limitsText(s: Staff) {
+    const b = business(s.business_id);
+    const l = await deps.readLimits(b.policy as Address, s.wallet as Address);
+    return `📊 Today you can still draw ₦${fmt(fromUnits(l.dailyLeft))} (up to ₦${fmt(fromUnits(l.perRequestUnits))} at a time). Open advances: ${l.openAdvances} of ${l.maxOpen}.`;
+  }
+  const returnUrl = (s: Staff) => (config.publicUrl.startsWith("https://") ? `${config.publicUrl}/staff.html#${s.invite_token}&return=1` : undefined);
+  const menuFor = (s: Staff) => staffMenu(changeOwed(db, s.id), returnUrl(s));
+  const handleText = installMenu(bot, deps, { staffOf, menuFor, limitsText, after: (r, out) => afterOutcome(r, out), txLink: tx });
+
   bot.command("limits", async (ctx) => {
     const s = staffOf(ctx);
     if (!s) return ctx.reply("You're not on a petty cash list yet.");
-    const b = business(s.business_id);
-    const l = await deps.readLimits(b.policy as Address, s.wallet as Address);
-    return ctx.reply(`Today you can still draw ₦${fmt(fromUnits(l.dailyLeft))} (up to ₦${fmt(fromUnits(l.perRequestUnits))} at a time). Open advances: ${l.openAdvances} of ${l.maxOpen}.`);
+    return ctx.reply(await limitsText(s));
   });
 
-  bot.command("float", async (ctx) => {
-    const b = ownerOf(ctx);
-    if (!b) return ctx.reply("Only the owner can see the float.");
+  async function floatText(b: Business) {
     const [usdt, cngn] = await Promise.all(
       [TOKENS.USDT, TOKENS.cNGN].map((t) => publicClient.readContract({ address: t, abi: erc20Abi, functionName: "balanceOf", args: [b.wallet as Address] })),
     );
     const since = Math.floor(Date.now() / 86_400_000) * 86_400;
     const today = db.prepare("SELECT COALESCE(SUM(amount),0) AS t FROM requests WHERE business_id = ? AND paid_at >= ?").get(b.id, since) as { t: number };
     const open = db.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(amount),0) AS t FROM requests WHERE business_id = ? AND status = 'paid'").get(b.id) as { n: number; t: number };
-    return ctx.reply(
-      `${b.name} float\nUSD₮ ${fromUnits(usdt).toFixed(2)}  ·  cNGN ₦${fmt(fromUnits(cngn))}\nPaid out today: ₦${fmt(today.t)}\nOpen advances: ${open.n} (₦${fmt(open.t)}) waiting for receipts`,
-    );
+    return `💰 ${b.name} float\nUSD₮ ${fromUnits(usdt).toFixed(2)}  ·  cNGN ₦${fmt(fromUnits(cngn))}\nPaid out today: ₦${fmt(today.t)}\nOpen advances: ${open.n} (₦${fmt(open.t)}) waiting for receipts`;
+  }
+  const reportText = (b: Business) => {
+    const month = new Date().toISOString().slice(0, 7);
+    return `📒 Petty cash book for ${month}:\n${config.publicUrl}/report/${b.owner_token}/${month}`;
+  };
+  const ownerMenu = () => new InlineKeyboard().text("💰 Float", "o:float").text("📒 This month's book", "o:report");
+
+  bot.command("float", async (ctx) => {
+    const b = ownerOf(ctx);
+    if (!b) return ctx.reply("Only the owner can see the float.");
+    return ctx.reply(await floatText(b), { reply_markup: ownerMenu() });
   });
 
   bot.command("report", async (ctx) => {
     const b = ownerOf(ctx);
     if (!b) return ctx.reply("Only the owner can get the report.");
-    const month = new Date().toISOString().slice(0, 7);
-    return ctx.reply(`Petty cash book for ${month}:\n${config.publicUrl}/report/${b.owner_token}/${month}`, { link_preview_options: { is_disabled: true } });
+    return ctx.reply(reportText(b), { link_preview_options: { is_disabled: true }, reply_markup: ownerMenu() });
+  });
+
+  bot.callbackQuery(/^o:(float|report)$/, async (ctx) => {
+    await ctx.answerCallbackQuery();
+    const b = ownerOf(ctx);
+    if (!b) return;
+    const text = ctx.match![1] === "float" ? await floatText(b) : reportText(b);
+    return ctx.reply(text, { link_preview_options: { is_disabled: true }, reply_markup: ownerMenu() });
   });
 
   bot.callbackQuery(/^dec:(\d+):(y|n)$/, async (ctx) => {
@@ -205,6 +232,7 @@ export function makeBot(deps: Deps): Bot {
       await ctx.reply(out.message + (out.request?.status === "retired" && out.request.retire_tx ? `\n${tx(out.request.retire_tx)}` : ""), { link_preview_options: { is_disabled: true } });
       return afterOutcome(out.request, out);
     }
+    if (await handleText(ctx, s, ctx.message.text)) return;
     const owed = changeOwed(db, s.id);
     if (owed > 0) {
       const b = business(s.business_id);
@@ -214,9 +242,18 @@ export function makeBot(deps: Deps): Bot {
     }
     await ctx.replyWithChatAction("typing");
     const out = await ask(deps, s.id, ctx.message.text);
-    await ctx.reply(out.message + (out.request?.pay_tx ? `\n${tx(out.request.pay_tx)}` : ""), { link_preview_options: { is_disabled: true } });
+    await ctx.reply(out.message + (out.request?.pay_tx ? `\n${tx(out.request.pay_tx)}` : ""), { link_preview_options: { is_disabled: true }, reply_markup: out.ok ? undefined : menuFor(s) });
     await afterOutcome(out.request, out);
   });
+
+  void bot.api
+    .setMyCommands([
+      { command: "menu", description: "Ask for cash, buy airtime, pay for light" },
+      { command: "limits", description: "What you can still draw today" },
+      { command: "float", description: "Owner: float balance and today's spending" },
+      { command: "report", description: "Owner: this month's petty cash book" },
+    ])
+    .catch(() => {});
 
   bot.catch((err) => console.error("bot error:", err.message));
 
