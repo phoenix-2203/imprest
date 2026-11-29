@@ -167,11 +167,12 @@ export function makeApi(d: ApiDeps): Hono {
 
   app.get("/api/proof", (c) => {
     const rows = db
-      .prepare("SELECT t.hash, t.kind, t.detail, t.counterparty, t.team, t.created_at, b.name AS business FROM txlog t LEFT JOIN businesses b ON b.id = t.business_id ORDER BY t.created_at DESC LIMIT 500")
+      .prepare("SELECT t.hash, t.kind, t.detail, t.counterparty, t.team, t.verified, t.created_at, b.name AS business FROM txlog t LEFT JOIN businesses b ON b.id = t.business_id ORDER BY t.created_at DESC LIMIT 500")
       .all() as any[];
     const businesses = db.prepare("SELECT COUNT(*) AS n FROM businesses WHERE session_json IS NOT NULL").get() as { n: number };
     const paidStaff = db.prepare("SELECT COUNT(DISTINCT counterparty) AS n FROM txlog WHERE kind = 'disburse' AND team = 0").get() as { n: number };
-    return c.json({ businesses: businesses.n, staffPaid: paidStaff.n, transactions: rows });
+    const x402 = db.prepare("SELECT COUNT(*) AS n FROM txlog WHERE verified IS NOT NULL").get() as { n: number };
+    return c.json({ businesses: businesses.n, staffPaid: paidStaff.n, paidChecks: x402.n, transactions: rows });
   });
 
   app.get("/report/:token/:month", (c) => {
