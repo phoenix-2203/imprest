@@ -1,0 +1,31 @@
+/* Staff app: one column, thumb-sized targets, designed at 360×640 first. */
+.imp-st { max-width: 560px; margin: 0 auto; padding: 1.25rem 1rem 3rem; display: grid; gap: 1.25rem; }
+.imp-st-hero h1 { font-size: clamp(2.25rem, 1.8rem + 2vw, 3rem); margin-bottom: 0.25rem; }
+.imp-st-can { margin: 0.5rem 0 0.25rem; color: var(--ink-2); }
+.imp-st-hero .imp-money { margin: 0 0 0.4rem; }
+.imp-st-h3, .imp-st-ask h2 { font-size: 1.5rem; margin-bottom: 0.75rem; }
+.imp-st-form { display: grid; gap: 0.9rem; }
+.imp-st-open__top { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
+.imp-st-camera { position: relative; display: block; border: 2px dashed var(--field); border-radius: 14px; background: var(--paper); cursor: pointer; overflow: hidden; min-height: 132px; }
+.imp-st-camera:focus-within { outline: 3px solid var(--green-700); outline-offset: 2px; }
+.imp-st-camera__inner { display: grid; justify-items: center; gap: 0.2rem; padding: 1.4rem 1rem; text-align: center; }
+.imp-st-camera__inner svg { width: 32px; height: 32px; color: var(--green-700); }
+.imp-st-camera__inner small { color: var(--ink-2); }
+.imp-st-camera img { width: 100%; max-height: 260px; object-fit: contain; background: var(--paper-2); }
+.imp-st-camera--has .imp-st-camera__inner { padding: 0.6rem; grid-auto-flow: column; justify-content: center; gap: 0.5rem; }
+.imp-st-camera--has .imp-st-camera__inner small { display: none; }
+.imp-st-result { margin-top: 1.1rem; display: grid; gap: 0.8rem; }
+.imp-st-result__msg { margin: 0; font-size: 1.0625rem; }
+.imp-st-result__foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem; }
+.imp-st-wallets { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0.5rem 0; }
+.imp-st-wallets img { border-radius: 6px; }
+.imp-st-qr { display: flex; gap: 1rem; align-items: center; flex-wrap: wrap; }
+.imp-st-qr img { border-radius: 10px; background: #fff; padding: 6px; }
+.imp-st-other { margin-top: 0.75rem; }
+.imp-st-other summary { cursor: pointer; color: var(--ink-2); font-size: 0.9375rem; min-height: 44px; display: flex; align-items: center; }
+.imp-st-hist { list-style: none; margin: 0; padding: 0; border: 1px solid var(--rule); border-radius: var(--r-card); background: var(--card); }
+.imp-st-hist li { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: 0.85rem 1rem; border-bottom: 1px solid var(--rule); }
+.imp-st-hist li:last-child { border-bottom: 0; }
+.imp-st-hist li > div { min-width: 0; }
+.imp-st-note { display: flex; gap: 0.6rem; align-items: flex-start; font-size: 0.875rem; color: var(--ink-2); margin: 0; }
+.imp-st-note svg { width: 18px; height: 18px; flex: none; margin-top: 0.15rem; }
