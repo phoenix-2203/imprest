@@ -119,8 +119,14 @@ export async function pay(d: Deps, requestId: number): Promise<Outcome> {
     logTx(d, tx, b.id, "disburse", `₦${r.amount} ${r.category}: ${r.purpose}`, s.wallet);
     return { ok: true, message: `Sent ₦${fmt(r.amount)} cNGN for ${r.purpose}. Send a photo of the receipt here when you have it.`, request: getRequest(d, requestId) };
   } catch (e: any) {
-    d.db.prepare("UPDATE requests SET status = 'failed', note = ? WHERE id = ?").run(String(e?.message ?? e).slice(0, 500), requestId);
-    return { ok: false, message: "I couldn't send it just now. The owner has been told.", request: getRequest(d, requestId) };
+    const raw = String(e?.message ?? e);
+    const short = raw.match(/"required":"(\d+)","available":"(\d+)"/);
+    const note = short
+      ? `The float is low: this needs ${(Number(short[1]) / 1e6).toFixed(2)} USD₮ but the wallet holds ${(Number(short[2]) / 1e6).toFixed(2)}. Top up USD₮ on Celo to ${b.wallet}`
+      : raw.slice(0, 500);
+    d.db.prepare("UPDATE requests SET status = 'failed', note = ? WHERE id = ?").run(note, requestId);
+    const staffMsg = short ? "The petty cash float is low right now. I've asked the owner to top it up; try again soon." : "I couldn't send it just now. The owner has been told.";
+    return { ok: false, message: staffMsg, request: getRequest(d, requestId) };
   }
 }
 
