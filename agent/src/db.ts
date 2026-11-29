@@ -10,6 +10,7 @@ export type Business = {
   policy: string | null;
   session_json: string | null; // serializeSession() output, no secret inside
   approval_over: number; // requests above this (naira) need the owner's yes
+  agent_id?: string | null; // ERC-8004 agent id of the store wallet
   owner_token: string; // secret the owner's browser and Telegram link use
   created_at: number;
 };
@@ -124,6 +125,9 @@ export function openDb(dataDir: string, file = "imprest.db"): DatabaseSync {
   }
   try {
     db.exec("ALTER TABLE txlog ADD COLUMN verified INTEGER"); // 1 = confirmed via a paid x402 RPC call on buy
+  } catch {}
+  try {
+    db.exec("ALTER TABLE businesses ADD COLUMN agent_id TEXT"); // ERC-8004 id Altana registered for the store wallet
   } catch {}
   return db;
 }

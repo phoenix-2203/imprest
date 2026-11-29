@@ -49,7 +49,7 @@ export function makeApi(d: ApiDeps): Hono {
   app.post("/api/me/session", async (c) => {
     const b = owner(c);
     if (!b) return c.json({ error: "unknown owner" }, 401);
-    const body = await c.req.json<{ session?: any }>();
+    const body = await c.req.json<{ session?: any; agentId?: string | null }>();
     const s = body.session;
     if (!s || getAddress(s.walletAddress ?? "0x0000000000000000000000000000000000000000") !== getAddress(b.wallet))
       return c.json({ error: "session is for a different wallet" }, 400);
@@ -57,7 +57,12 @@ export function makeApi(d: ApiDeps): Hono {
       return c.json({ error: "session was granted to a different key" }, 400);
     const policy = await d.policyOf(b.wallet as Address);
     if (/^0x0+$/.test(policy)) return c.json({ error: "no policy created for this wallet yet" }, 400);
-    db.prepare("UPDATE businesses SET session_json = ?, policy = ? WHERE id = ?").run(JSON.stringify(s), getAddress(policy), b.id);
+    db.prepare("UPDATE businesses SET session_json = ?, policy = ?, agent_id = COALESCE(?, agent_id) WHERE id = ?").run(
+      JSON.stringify(s),
+      getAddress(policy),
+      body.agentId && /^\d+$/.test(body.agentId) ? body.agentId : null,
+      b.id,
+    );
     return c.json({ ok: true, policy });
   });
 
@@ -91,7 +96,7 @@ export function makeApi(d: ApiDeps): Hono {
       .prepare("SELECT r.*, s.name AS staff_name FROM requests r JOIN staff s ON s.id = r.staff_id WHERE r.business_id = ? ORDER BY r.created_at DESC LIMIT 50")
       .all(b.id);
     return c.json({
-      business: { id: b.id, name: b.name, wallet: b.wallet, policy: b.policy, approvalOver: b.approval_over, live: !!b.session_json, ownerLink: tg(`o_${b.owner_token}`) },
+      business: { id: b.id, name: b.name, wallet: b.wallet, policy: b.policy, approvalOver: b.approval_over, live: !!b.session_json, agentId: b.agent_id ?? null, ownerLink: tg(`o_${b.owner_token}`) },
       sessionKey: d.sessionKey(b.wallet as Address),
       staff: staff.map((s) => ({ ...s, inviteLink: tg(`s_${s.invite_token}`), webLink: `/staff.html#${s.invite_token}`, invite_token: undefined })),
       requests,
