@@ -43,15 +43,17 @@ export async function paidOcr(bytes: Uint8Array): Promise<string> {
   return json.text;
 }
 
-/** Paid OCR first (OCR_PROVIDER=agent402, the default); the local engine if it fails or is switched off. */
+/** Local OCR by default; OCR_PROVIDER=agent402 uses the paid Agent402 OCR (USDC) first, falling back to local. */
 export async function ocr(bytes: Uint8Array): Promise<string> {
-  if ((process.env.OCR_PROVIDER ?? "agent402") === "agent402") {
+  if ((process.env.OCR_PROVIDER ?? "local") === "agent402") {
     try {
       const text = await paidOcr(bytes);
       console.log(`[receipt] read by Agent402 OCR (paid $0.006 over x402), ${text.length} chars`);
       return text;
     } catch (e: any) {
-      console.error("[receipt] paid OCR failed, reading locally:", String(e?.stderr || e?.message || e).slice(0, 300));
+      // Never log e.message here: it holds the full command line, image included.
+      const why = String(e?.stdout || e?.stderr || "").split("\n").find((l: string) => l.includes("error")) ?? "buy curl failed";
+      console.error("[receipt] paid OCR failed, reading locally:", why.slice(0, 200));
     }
   }
   const text = await localOcr(bytes);
