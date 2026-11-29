@@ -1,0 +1,6 @@
+# Passkeys need HTTPS on a real domain. Caddy gets the certificate automatically.
+# Replace the domain with your DuckDNS name, then: sudo caddy reload --config /etc/caddy/Caddyfile
+useimprest.duckdns.org {
+	encode gzip
+	reverse_proxy 127.0.0.1:8787
+}
