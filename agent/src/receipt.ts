@@ -63,7 +63,7 @@ export async function ocr(bytes: Uint8Array): Promise<string> {
 
 // ---------------------------------------------------------------- amounts straight from the text
 
-const MONEY = /(?:₦|\bN(?:GN)?\s?)?\s?(\d{1,3}(?:[,\s]\d{3})+(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?)/g;
+const MONEY = /(?:₦|#|\bN(?:GN)?\s?)?\s?(\d{1,3}(?:[,\s]\d{3})+(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?)/g;
 const toNum = (raw: string) => Number(raw.replace(/[,\s]/g, ""));
 const sane = (n: number) => n >= 10 && n < 100_000_000;
 
@@ -92,7 +92,7 @@ export function amountsIn(text: string): number[] {
 
 /** The amount printed next to a money marker or "total"/"amount", as a fallback when the model can't be reached. */
 export function likelyTotal(text: string): number | null {
-  const keyed = text.split(/\n/).filter((l) => /total|amount|paid|sent|₦|NGN/i.test(l));
+  const keyed = text.split(/\n/).filter((l) => /total|amount|paid|sent|₦|NGN|#\s?\d|\bN\s?\d/i.test(l));
   const nums: number[] = [];
   for (const line of keyed) {
     for (const m of line.matchAll(MONEY)) {
@@ -101,7 +101,10 @@ export function likelyTotal(text: string): number | null {
       if (sane(n)) nums.push(n);
     }
   }
-  return nums.length ? Math.max(...nums) : null;
+  if (nums.length) return Math.max(...nums);
+  // Last resort: a money-formatted figure like 2,000.00 anywhere in the text.
+  const money = [...text.matchAll(/\b(\d{1,3}(?:,\d{3})+\.\d{2})\b/g)].map((m) => toNum(m[1])).filter(sane);
+  return money.length ? Math.max(...money) : null;
 }
 
 // ---------------------------------------------------------------- the receipt's own reference
@@ -245,7 +248,8 @@ export function judge(reading: Reading, advance: { amount: number; paidAt: numbe
   if (reading.kind === "other") return { action: "review", reason: "This doesn't look like a receipt or transfer.", spent: r };
   if (text && evidenceScore(text, reading) < 3)
     return { action: "review", reason: "The photo has the amount but little else a receipt would show (shop, date, reference).", spent: r };
-  if (reading.date) {
+  if (!reading.date) return { action: "review", reason: "I couldn't find a date on the receipt.", spent: r };
+  {
     const paidDay = new Date(advance.paidAt * 1000).toISOString().slice(0, 10);
     if (reading.date < paidDay) return { action: "review", reason: `The receipt is dated ${reading.date}, before the advance was paid (${paidDay}).`, spent: r };
   }
