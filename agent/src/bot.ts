@@ -4,7 +4,8 @@ import path from "node:path";
 import type { Address } from "viem";
 import { config } from "./config.js";
 import { erc20Abi, fromUnits, publicClient, TOKENS } from "./chain.js";
-import { ask, decide, submitReceipt, decideReceipt, getRequest, type Deps, type Outcome } from "./engine.js";
+import { ask, decide, submitReceipt, decideReceipt, getRequest, retireWithTx, type Deps, type Outcome } from "./engine.js";
+import { changeOwed, scanChangeReturns } from "./onchain.js";
 import { InputFile } from "grammy";
 import { fmt } from "./rules.js";
 import type { Business, PettyRequest, Staff } from "./db.js";
@@ -93,7 +94,7 @@ export function makeBot(deps: Deps): Bot {
       db.prepare("UPDATE staff SET tg_id = ? WHERE id = ?").run(me, s.id);
       const b = business(s.business_id);
       return ctx.reply(
-        `Hi ${s.name}, you're on ${b.name}'s petty cash. Up to ₦${fmt(s.per_request)} per request, ₦${fmt(s.daily)} a day.\n\nJust type what you need, e.g. "8000 diesel for generator". I'll send cNGN to your wallet.\nAfter spending, send a photo of the receipt. I read the amount myself (add it as a caption if you like, and I'll check it matches).\n\n/limits shows what you have left today.`,
+        `Hi ${s.name}, you're on ${b.name}'s petty cash. Up to ₦${fmt(s.per_request)} per request, ₦${fmt(s.daily)} a day.\n\nJust type what you need, e.g. "8000 diesel for generator". I'll send cNGN to your wallet.\nAfter spending, send a photo of the receipt. I read the amount myself (add it as a caption if you like, and I'll check it matches). Paid the vendor in cNGN? Just send me the transaction hash instead.\n\n/limits shows what you have left today.`,
       );
     }
     return ctx.reply("Imprest runs petty cash for small businesses. Ask your employer for your invite link.");
@@ -188,6 +189,18 @@ export function makeBot(deps: Deps): Bot {
   bot.on("message:text", async (ctx) => {
     const s = staffOf(ctx);
     if (!s) return ctx.reply("You're not on a petty cash list yet. Ask your employer for your invite link.");
+    const hash = ctx.message.text.trim().match(/^0x[0-9a-fA-F]{64}$/)?.[0];
+    if (hash) {
+      await ctx.replyWithChatAction("typing");
+      const out = await retireWithTx(deps, s.id, hash as `0x${string}`);
+      await ctx.reply(out.message + (out.request?.status === "retired" && out.request.retire_tx ? `\n${tx(out.request.retire_tx)}` : ""), { link_preview_options: { is_disabled: true } });
+      return afterOutcome(out.request, out);
+    }
+    const owed = changeOwed(db, s.id);
+    if (owed > 0) {
+      const b = business(s.business_id);
+      await ctx.reply(`Reminder: you still owe ₦${fmt(owed)} change. Send it as cNGN to ${b.wallet} and I'll mark it returned.`);
+    }
     await ctx.replyWithChatAction("typing");
     const out = await ask(deps, s.id, ctx.message.text);
     await ctx.reply(out.message + (out.request?.pay_tx ? `\n${tx(out.request.pay_tx)}` : ""), { link_preview_options: { is_disabled: true } });
@@ -195,5 +208,43 @@ export function makeBot(deps: Deps): Bot {
   });
 
   bot.catch((err) => console.error("bot error:", err.message));
+
+  /** Every few minutes: record change sent back. Mondays ~08:00 Lagos: weekly summary to owners. */
+  async function tick() {
+    const live = db.prepare("SELECT * FROM businesses WHERE policy IS NOT NULL").all() as Business[];
+    for (const b of live) {
+      try {
+        for (const r of await scanChangeReturns(db, b)) {
+          await tellOwner(b, `${r.staff.name} returned ₦${fmt(r.amount)} change to the float. Still owed: ₦${fmt(changeOwed(db, r.staff.id))}.\n${tx(r.hash)}`);
+          if (r.staff.tg_id) await bot.api.sendMessage(r.staff.tg_id, `Got your ₦${fmt(r.amount)} change back. Thanks.`).catch(() => {});
+        }
+      } catch (e: any) {
+        console.error(`[change scan] ${b.name}:`, String(e?.shortMessage ?? e?.message ?? e).slice(0, 160));
+      }
+    }
+    const t = new Date(Date.now() + 3600_000); // Lagos time
+    if (t.getUTCDay() !== 1 || t.getUTCHours() !== 8) return;
+    db.exec("CREATE TABLE IF NOT EXISTS summaries (business_id INTEGER, week TEXT, PRIMARY KEY (business_id, week))");
+    const week = t.toISOString().slice(0, 10);
+    for (const b of live) {
+      if (!b.owner_tg_id) continue;
+      if (!db.prepare("INSERT OR IGNORE INTO summaries (business_id, week) VALUES (?, ?)").run(b.id, week).changes) continue;
+      const since = Math.floor(Date.now() / 1000) - 7 * 86400;
+      const paid = db.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(amount),0) AS t FROM requests WHERE business_id = ? AND paid_at >= ?").get(b.id, since) as { n: number; t: number };
+      const retired = db.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(receipt_amount),0) AS t FROM requests WHERE business_id = ? AND retired_at >= ?").get(b.id, since) as { n: number; t: number };
+      const open = db.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(amount),0) AS t FROM requests WHERE business_id = ? AND status IN ('paid','review')").get(b.id) as { n: number; t: number };
+      const staff = db.prepare("SELECT id, name FROM staff WHERE business_id = ? AND active = 1").all(b.id) as { id: number; name: string }[];
+      const owed = staff.map((x) => ({ name: x.name, owed: changeOwed(db, x.id) })).filter((x) => x.owed > 0);
+      const month = new Date().toISOString().slice(0, 7);
+      await tellOwner(
+        b,
+        `${b.name} · last 7 days\nPaid out: ₦${fmt(paid.t)} in ${paid.n} advance(s)\nRetired with receipts: ₦${fmt(retired.t)} (${retired.n})\nStill open: ${open.n} (₦${fmt(open.t)})` +
+          (owed.length ? `\nChange owed: ${owed.map((x) => `${x.name} ₦${fmt(x.owed)}`).join(", ")}` : "") +
+          `\nBook: ${config.publicUrl}/report/${b.owner_token}/${month}`,
+      );
+    }
+  }
+  setInterval(() => void tick(), 5 * 60_000);
+  setTimeout(() => void tick(), 20_000);
   return bot;
 }
