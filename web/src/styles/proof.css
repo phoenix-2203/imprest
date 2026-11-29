@@ -1,0 +1,14 @@
+/* Proof page: an auditor's ledger. */
+.imp-pf-head { padding-bottom: 2rem; }
+.imp-pf-ids { margin-top: 1rem; align-items: start; }
+.imp-pf-ledger { padding-bottom: 3rem; }
+.imp-pf-bar { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 1rem; margin-bottom: 1rem; }
+.imp-pf-bar h2 { margin: 0; }
+.imp-pf-count { font: 400 0.9375rem var(--font-ui); letter-spacing: 0; }
+.imp-pf-filters { display: flex; flex-wrap: wrap; gap: 0.75rem; }
+.imp-pf-filters .imp-input { min-height: 44px; padding-block: 0.5rem; }
+.imp-pf-ledger td { font-size: 0.875rem; }
+.imp-pf-explain { display: grid; gap: 1rem 2rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); margin: 1.5rem 0; }
+.imp-pf-explain div { border-top: 1px solid var(--ink); padding-top: 0.75rem; }
+.imp-pf-explain dt { font: 500 1.25rem/1.2 var(--font-display); margin-bottom: 0.3rem; }
+.imp-pf-explain dd { margin: 0; color: var(--ink-2); }
