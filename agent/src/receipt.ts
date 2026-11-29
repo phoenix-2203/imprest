@@ -51,6 +51,29 @@ export function likelyTotal(text: string): number | null {
   return nums.length ? Math.max(...nums) : null;
 }
 
+// ---------------------------------------------------------------- the receipt's own reference
+
+/**
+ * The transaction reference printed on a receipt: a NIBSS session ID (30 digits), or a line
+ * labelled reference / transaction ID / session ID / RRN / STAN. Used to stop one receipt
+ * retiring two advances. Falls back to a fingerprint of the text itself.
+ */
+export function referenceIn(text: string): string | null {
+  const session = text.replace(/\s+/g, " ").match(/\b\d{30}\b/);
+  if (session) return `nibss:${session[0]}`;
+  const labelled = text.match(/(?:session\s*id|transaction\s*(?:id|ref(?:erence)?|no\.?)|reference|ref\.?\s*no\.?|rrn|stan)\s*[:#]?\s*([A-Z0-9][A-Z0-9\-\/]{5,40})/i);
+  if (labelled) return `ref:${labelled[1].toUpperCase()}`;
+  return null;
+}
+
+export function fingerprint(text: string): string | null {
+  const norm = text.toLowerCase().replace(/[^a-z0-9]/g, "");
+  if (norm.length < 20) return null;
+  let h = 2166136261;
+  for (let i = 0; i < norm.length; i++) h = Math.imul(h ^ norm.charCodeAt(i), 16777619) >>> 0;
+  return `text:${h.toString(16)}:${norm.length}`;
+}
+
 // ---------------------------------------------------------------- reading the text (paid per call over x402 via buy)
 
 const CENCORI = "https://gateway.usebuy.ai/cencori/v1/chat/completions";

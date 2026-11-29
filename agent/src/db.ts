@@ -47,6 +47,7 @@ export type PettyRequest = {
   retire_tx: string | null;
   receipt_reading: string | null; // JSON: what the receipt says (amount, date, payee, kind)
   review_reason: string | null; // why the owner was asked to look at the receipt
+  receipt_ref: string | null; // the receipt's own transaction reference (or a text fingerprint)
   note: string | null;
   created_at: number;
   paid_at: number | null;
@@ -116,7 +117,7 @@ export function openDb(dataDir: string, file = "imprest.db"): DatabaseSync {
   db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
   db.exec(SCHEMA);
   // Columns added after the first live run; ignore "duplicate column" on databases that have them.
-  for (const col of ["receipt_reading TEXT", "review_reason TEXT"]) {
+  for (const col of ["receipt_reading TEXT", "review_reason TEXT", "receipt_ref TEXT"]) {
     try {
       db.exec(`ALTER TABLE requests ADD COLUMN ${col}`);
     } catch {}
