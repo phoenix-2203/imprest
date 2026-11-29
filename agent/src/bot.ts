@@ -1,5 +1,5 @@
 import { Bot, InlineKeyboard, type Context } from "grammy";
-import { mkdirSync, writeFileSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync, readFileSync } from "node:fs";
 import path from "node:path";
 import type { Address } from "viem";
 import { config } from "./config.js";
@@ -45,8 +45,12 @@ export function makeBot(deps: Deps): Bot {
         await bot.api.sendPhoto(b.owner_tg_id, new InputFile(readFileSync(r.receipt_path)), { caption, reply_markup: r.receipt_amount != null ? kb : undefined }).catch(() => tellOwner(b, caption, kb));
       } else await tellOwner(b, caption, kb);
     } else if (r.status === "retired") {
+      // Every receipt reaches the owner's eyes, not just the doubtful ones.
       const change = r.amount - (r.receipt_amount ?? 0);
-      await tellOwner(b, `${s.name} retired ₦${fmt(r.amount)} with a receipt for ₦${fmt(r.receipt_amount ?? 0)}${change > 0 ? `; ₦${fmt(change)} change to come back` : ""}.\n${tx(r.retire_tx)}`);
+      const text = `${s.name} retired ₦${fmt(r.amount)} with a receipt for ₦${fmt(r.receipt_amount ?? 0)}${change > 0 ? `; ₦${fmt(change)} change to come back` : ""}.\n${tx(r.retire_tx)}`;
+      if (b.owner_tg_id && r.receipt_path && existsSync(r.receipt_path)) {
+        await bot.api.sendPhoto(b.owner_tg_id, new InputFile(readFileSync(r.receipt_path)), { caption: text }).catch(() => tellOwner(b, text));
+      } else await tellOwner(b, text);
     }
     void out;
   }
