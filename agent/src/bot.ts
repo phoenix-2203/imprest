@@ -28,6 +28,7 @@ export function makeBot(deps: Deps): Bot {
   }
 
   async function afterOutcome(r: PettyRequest | undefined, out: Outcome) {
+    console.log(`[${new Date().toISOString().slice(11, 19)}] ${r ? `#${r.id} ₦${r.amount} ${r.purpose} -> ${r.status}` : "no request"} | ${out.message.split("\n")[0]}`);
     if (!r) return;
     const b = business(r.business_id);
     const s = staffById(r.staff_id);
