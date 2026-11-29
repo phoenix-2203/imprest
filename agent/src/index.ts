@@ -16,7 +16,7 @@ const me = await bot.api.getMe();
 
 const app = makeApi({
   engine,
-  botUsername: me.username,
+  botUsername: me.username ?? "",
   dataDir: config.dataDir,
   sessionKey: (wallet) => sessionPublicKey(wallet),
   policyOf: (wallet: Address) => publicClient.readContract({ address: config.factory(), abi: factoryAbi, functionName: "policyOf", args: [wallet] }),
