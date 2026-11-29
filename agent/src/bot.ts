@@ -15,7 +15,7 @@ const LOW_FLOAT_REQUESTS = Number(process.env.LOW_FLOAT_REQUESTS ?? "3");
 /** A "Return change" button that opens the staff page (Telegram only accepts https links). */
 const returnButton = (invite: string, owed: number) =>
   config.publicUrl.startsWith("https://") && owed > 0
-    ? new InlineKeyboard().url(`Return ₦${owed.toLocaleString("en-NG")} change`, `${config.publicUrl}/staff.html#${invite}`)
+    ? new InlineKeyboard().url(`Return ₦${owed.toLocaleString("en-NG")} change`, `${config.publicUrl}/staff.html#${invite}&return=1`)
     : undefined;
 const tx = (h?: string | null) => (h ? `https://celoscan.io/tx/${h}` : "");
 
