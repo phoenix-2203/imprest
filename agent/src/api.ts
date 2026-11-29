@@ -7,6 +7,8 @@ import { buildBook, bookCsv, bookHtml } from "./report.js";
 import { token, now, type Business, type Staff } from "./db.js";
 import { fromUnits } from "./chain.js";
 import { changeOwed, recordReturnTx } from "./onchain.js";
+import { fiddle, type FiddleCase } from "./demo.js";
+import { config } from "./config.js";
 
 export type ApiDeps = {
   engine: Deps;
@@ -144,6 +146,9 @@ export function makeApi(d: ApiDeps): Hono {
     return c.json({
       name: s.name, business: b.name, perRequest: s.per_request, daily: s.daily, leftToday: left, open,
       changeOwed: changeOwed(db, s.id), storeWallet: b.wallet, staffWallet: s.wallet,
+      history: db
+        .prepare("SELECT id, amount, purpose, category, status, receipt_amount, pay_tx, retire_tx, created_at, paid_at, retired_at, bill_json IS NOT NULL AS bill FROM requests WHERE staff_id = ? ORDER BY created_at DESC LIMIT 20")
+        .all(s.id),
     });
   });
 
@@ -183,6 +188,19 @@ export function makeApi(d: ApiDeps): Hono {
     return c.json({ ok: out.ok, message: out.message, tx: out.request?.retire_tx });
   });
 
+  // ------------------------------------------------------------ "try to fiddle it" (no money moves)
+
+  const fiddleCache = new Map<string, { at: number; body: unknown }>();
+  app.get("/api/demo/fiddle/:case", async (c) => {
+    const which = c.req.param("case") as FiddleCase;
+    if (!["over", "open", "dup", "stranger", "fair"].includes(which)) return c.json({ error: "unknown case" }, 404);
+    const hit = fiddleCache.get(which);
+    if (hit && Date.now() - hit.at < 60_000) return c.json(hit.body);
+    const body = { demo: true, store: "Demo store · no real staff · nothing sent on Celo", steps: await fiddle(which) };
+    fiddleCache.set(which, { at: Date.now(), body });
+    return c.json(body);
+  });
+
   // ------------------------------------------------------------ public proof + reports
 
   app.get("/api/proof", (c) => {
@@ -192,7 +210,16 @@ export function makeApi(d: ApiDeps): Hono {
     const businesses = db.prepare("SELECT COUNT(*) AS n FROM businesses WHERE session_json IS NOT NULL").get() as { n: number };
     const paidStaff = db.prepare("SELECT COUNT(DISTINCT counterparty) AS n FROM txlog WHERE kind = 'disburse' AND team = 0").get() as { n: number };
     const x402 = db.prepare("SELECT COUNT(*) AS n FROM txlog WHERE verified IS NOT NULL").get() as { n: number };
-    return c.json({ businesses: businesses.n, staffPaid: paidStaff.n, paidChecks: x402.n, transactions: rows });
+    // Stores and their ERC-8004 agent ids, our own test stores marked team, so the page can show identities honestly.
+    const stores = (db.prepare("SELECT name, wallet, agent_id, session_json IS NOT NULL AS live, created_at FROM businesses ORDER BY created_at").all() as any[]).map((b) => ({
+      name: b.name,
+      wallet: b.wallet,
+      agentId: b.agent_id ?? null,
+      live: !!b.live,
+      team: !!d.engine.isTeam?.(b.wallet),
+      since: b.created_at,
+    }));
+    return c.json({ businesses: businesses.n, staffPaid: paidStaff.n, paidChecks: x402.n, transactions: rows, stores, attribution: ["altana", ...config.attributionCodes].join(",") });
   });
 
   app.get("/report/:token/:month", (c) => {
