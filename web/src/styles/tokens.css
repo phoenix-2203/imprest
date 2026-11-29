@@ -1,0 +1,88 @@
+/* Imprest design tokens. Light is the default; dark follows the device unless html[data-theme] says otherwise.
+   Contrast for every text/background pair is checked in docs/design/BRIEF.md. */
+
+@font-face { font-family: "Geist"; src: url("/fonts/geist.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: "Geist Mono"; src: url("/fonts/geist-mono.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: "Newsreader"; src: url("/fonts/newsreader.woff2") format("woff2"); font-weight: 400 600; font-display: swap; }
+@font-face { font-family: "Newsreader"; src: url("/fonts/newsreader-italic.woff2") format("woff2"); font-weight: 400 600; font-style: italic; font-display: swap; }
+@font-face { font-family: "Newsreader"; src: url("/fonts/newsreader-naira.woff2") format("woff2"); font-weight: 400 600; unicode-range: U+20A6; font-display: swap; }
+
+:root {
+  --paper: #f6f3ea;
+  --paper-2: #ece6d6;
+  --card: #fffdf8;
+  --rule: #ddd5c3;
+  --field: #8e8571;
+  --ink: #14201a;
+  --ink-2: #4b5a51;
+  --green-700: #0e5a41;
+  --green-500: #1a7a53;
+  --on-green: #ffffff;
+  --highlight: #f3ea6a;
+  --stamp-red: #a8381f;
+  --amber: #8a5508;
+  --green-wash: #e3efe6;
+  --red-wash: #f7e4de;
+  --amber-wash: #f6ead2;
+  --shadow: 0 1px 2px rgb(20 32 26 / 0.06), 0 8px 24px -12px rgb(20 32 26 / 0.18);
+  --grad: linear-gradient(135deg, var(--green-500), var(--green-700));
+  --guilloche-ink: 14 90 65;
+
+  --font-display: "Newsreader", "Iowan Old Style", Georgia, serif;
+  --font-ui: "Geist", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  --r-card: 14px;
+  --r-input: 10px;
+  --r-stamp: 4px;
+  --max: 1120px;
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --paper: #0e1411;
+    --paper-2: #131b17;
+    --card: #17201b;
+    --rule: #26322c;
+    --field: #6b7b72;
+    --ink: #ece7db;
+    --ink-2: #b4bdb5;
+    --green-700: #58c795;
+    --green-500: #3fae7b;
+    --on-green: #0e1411;
+    --highlight: rgb(230 220 90 / 0.35);
+    --stamp-red: #f07a63;
+    --amber: #e2a64a;
+    --green-wash: #183528;
+    --red-wash: #3a1e18;
+    --amber-wash: #33270f;
+    --shadow: 0 1px 2px rgb(0 0 0 / 0.4), 0 10px 30px -14px rgb(0 0 0 / 0.7);
+    --guilloche-ink: 88 199 149;
+    color-scheme: dark;
+  }
+}
+
+:root[data-theme="dark"] {
+  --paper: #0e1411;
+  --paper-2: #131b17;
+  --card: #17201b;
+  --rule: #26322c;
+  --field: #6b7b72;
+  --ink: #ece7db;
+  --ink-2: #b4bdb5;
+  --green-700: #58c795;
+  --green-500: #3fae7b;
+  --on-green: #0e1411;
+  --highlight: rgb(230 220 90 / 0.35);
+  --stamp-red: #f07a63;
+  --amber: #e2a64a;
+  --green-wash: #183528;
+  --red-wash: #3a1e18;
+  --amber-wash: #33270f;
+  --shadow: 0 1px 2px rgb(0 0 0 / 0.4), 0 10px 30px -14px rgb(0 0 0 / 0.7);
+  --guilloche-ink: 88 199 149;
+  color-scheme: dark;
+}
