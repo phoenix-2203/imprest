@@ -200,11 +200,11 @@ async function dashboardView(me: any) {
   </div>
   <div class=card>
     <h2>Staff</h2>
-    <table><thead><tr><th>Name</th><th>Wallet</th><th>Per request</th><th>Per day</th><th>Telegram</th><th></th></tr></thead><tbody>
+    <table><thead><tr><th>Name</th><th>Wallet</th><th>Per request</th><th>Per day</th><th>Change owed</th><th>Telegram</th><th></th></tr></thead><tbody>
     ${me.staff
       .filter((s: any) => s.active)
       .map(
-        (s: any) => `<tr><td>${esc(s.name)}</td><td class=mono>${short(s.wallet)}</td><td>${naira(s.per_request)}</td><td>${naira(s.daily)}</td>
+        (s: any) => `<tr><td>${esc(s.name)}</td><td class=mono>${short(s.wallet)}</td><td>${naira(s.per_request)}</td><td>${naira(s.daily)}</td><td>${s.changeOwed > 0 ? `<b style="color:var(--warn)">${naira(s.changeOwed)}</b>` : "—"}</td>
         <td>${s.linked ? "linked · " : ""}<button class=ghost data-copy="${esc(s.inviteLink)}">Copy Telegram invite</button>
           <button class=ghost data-copy="${esc(location.origin + s.webLink)}">Copy web link</button></td>
         <td><button class=ghost data-edit='${esc(JSON.stringify({ name: s.name, wallet: s.wallet, per: s.per_request, day: s.daily }))}'>Edit limits</button>

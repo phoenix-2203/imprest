@@ -6,6 +6,7 @@ import { ask, submitReceipt, type Deps } from "./engine.js";
 import { buildBook, bookCsv, bookHtml } from "./report.js";
 import { token, now, type Business, type Staff } from "./db.js";
 import { fromUnits } from "./chain.js";
+import { changeOwed } from "./onchain.js";
 
 export type ApiDeps = {
   engine: Deps;
@@ -98,7 +99,7 @@ export function makeApi(d: ApiDeps): Hono {
     return c.json({
       business: { id: b.id, name: b.name, wallet: b.wallet, policy: b.policy, approvalOver: b.approval_over, live: !!b.session_json, agentId: b.agent_id ?? null, ownerLink: tg(`o_${b.owner_token}`) },
       sessionKey: d.sessionKey(b.wallet as Address),
-      staff: staff.map((s) => ({ ...s, inviteLink: tg(`s_${s.invite_token}`), webLink: `/staff.html#${s.invite_token}`, invite_token: undefined })),
+      staff: staff.map((s) => ({ ...s, changeOwed: changeOwed(db, s.id), inviteLink: tg(`s_${s.invite_token}`), webLink: `/staff.html#${s.invite_token}`, invite_token: undefined })),
       requests,
     });
   });
