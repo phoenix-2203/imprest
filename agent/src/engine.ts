@@ -5,11 +5,12 @@ import { check, parseRequest, onchainId, memoHash, fmt, type Limits } from "./ru
 import { conversionCalls, type Call, type FirmQuote } from "./textile.js";
 import { now, type Business, type PettyRequest, type Staff } from "./db.js";
 import { judge, referenceIn, fingerprint, type Reading } from "./receipt.js";
+import { describeBill, type Bill, type BillReceipt } from "./bills.js";
 
 /** What the engine needs from the outside world; swapped for fakes in tests. */
 export type Deps = {
   db: DatabaseSync;
-  readLimits(policy: Address, staff: Address): Promise<Omit<Limits, "dailyLeft" | "floatLeft"> & { dailyLeft: bigint; floatLeft: bigint; perRequestUnits: bigint }>;
+  readLimits(policy: Address, staff: Address): Promise<Omit<Limits, "dailyLeft" | "floatLeft" | "perRequest"> & { dailyLeft: bigint; floatLeft: bigint; perRequestUnits: bigint }>;
   cngnBalance(wallet: Address): Promise<bigint>;
   quote(taker: Address, buyAmount: bigint): Promise<FirmQuote>;
   reportSwap(q: FirmQuote, tx: Hex): Promise<void>;
@@ -23,6 +24,8 @@ export type Deps = {
   readTransfers?: (hash: Hex) => Promise<{ transfers: { from: string; to: string; amount: number }[]; time: number; ok: boolean }>;
   /** Independent onchain confirmation (paid x402 RPC on buy). Runs after the reply; never blocks staff. */
   confirmTx?: (hash: Hex) => Promise<boolean>;
+  /** Pays a bill from the float over x402 (AbaPay, USD₮ on Celo) and returns AbaPay's confirmation. */
+  payBill?: (business: Business, bill: Bill) => Promise<BillReceipt>;
 };
 
 export type Outcome = { ok: boolean; message: string; request?: PettyRequest };
@@ -90,7 +93,7 @@ export async function decide(d: Deps, requestId: number, approve: boolean): Prom
     return { ok: true, message: "Declined.", request: getRequest(d, requestId) };
   }
   d.db.prepare("UPDATE requests SET status = 'approved' WHERE id = ?").run(requestId);
-  return pay(d, requestId);
+  return r.bill_json ? payBill(d, requestId) : pay(d, requestId);
 }
 
 /** What the owner reads when a payment fails: plain words, never a raw API error. */
@@ -148,6 +151,77 @@ export async function pay(d: Deps, requestId: number): Promise<Outcome> {
     d.db.prepare("UPDATE requests SET status = 'failed', note = ? WHERE id = ?").run(note, requestId);
     const staffMsg = short ? "The petty cash float is low right now. I've asked the owner to top it up; try again soon." : "I couldn't send it just now. The owner has been told.";
     return { ok: false, message: staffMsg, request: getRequest(d, requestId) };
+  }
+}
+
+/** Today's bills for this person and for the whole float: they skip the contract, so their caps are counted here. */
+function billsToday(d: Deps, businessId: number, staffId: number) {
+  const since = Math.floor(Date.now() / 86_400_000) * 86_400; // midnight UTC, same day boundary as the contract
+  const q = "SELECT COALESCE(SUM(amount),0) AS n FROM requests WHERE bill_json IS NOT NULL AND status IN ('approved','pending_approval','retired') AND created_at >= ?";
+  return {
+    mine: (d.db.prepare(`${q} AND staff_id = ?`).get(since, staffId) as { n: number }).n,
+    all: (d.db.prepare(`${q} AND business_id = ?`).get(since, businessId) as { n: number }).n,
+  };
+}
+
+/**
+ * A staff member asks for a bill (airtime, prepaid electricity). Same limits and owner approval as cash,
+ * but nothing goes to the staff member: the float pays the biller, and AbaPay's confirmation is the receipt.
+ */
+export async function askBill(d: Deps, staffId: number, bill: Bill): Promise<Outcome> {
+  if (!d.payBill) return { ok: false, message: "Bills aren't switched on for this business." };
+  const s = getStaff(d, staffId);
+  const b = getBusiness(d, s.business_id);
+  if (!b.policy || !b.session_json) return { ok: false, message: "Petty cash isn't set up for this business yet." };
+  const raw = await d.readLimits(b.policy as Address, s.wallet as Address);
+  const used = billsToday(d, b.id, s.id);
+  const limits: Limits = {
+    ...raw,
+    openAdvances: 0, // a bill never becomes an open advance, so an unretired one doesn't block it
+    perRequest: fromUnits(raw.perRequestUnits),
+    dailyLeft: Math.max(0, fromUnits(raw.dailyLeft) - used.mine),
+    floatLeft: Math.max(0, fromUnits(raw.floatLeft) - used.all),
+  };
+  const verdict = check(bill.amount, limits, b.approval_over);
+  if (!verdict.ok) return { ok: false, message: verdict.reason };
+  const purpose = describeBill(bill);
+  const status = verdict.needsOwner ? "pending_approval" : "approved";
+  const info = d.db
+    .prepare("INSERT INTO requests (business_id, staff_id, amount, purpose, category, status, onchain_id, memo, bill_json, created_at) VALUES (?, ?, ?, ?, 'bills', ?, '', '', ?, ?)")
+    .run(b.id, s.id, bill.amount, purpose, status, JSON.stringify(bill), now());
+  const id = Number(info.lastInsertRowid);
+  if (verdict.needsOwner) return { ok: true, message: `${purpose} is above ₦${fmt(b.approval_over)}, so I've asked the owner.`, request: getRequest(d, id) };
+  return payBill(d, id);
+}
+
+/** Pays an approved bill. On success the request is closed at once: the biller's confirmation is the receipt. */
+export async function payBill(d: Deps, requestId: number): Promise<Outcome> {
+  const r = getRequest(d, requestId)!;
+  const b = getBusiness(d, r.business_id);
+  const bill = JSON.parse(r.bill_json!) as Bill;
+  try {
+    const res = await d.payBill!(b, bill);
+    if (!res.ok) throw new Error(`AbaPay: ${res.status} ${res.message}`);
+    const reading = { kind: "bill", amount: r.amount, payee: "AbaPay", message: res.message, token: res.token, abapayRef: res.requestId, date: new Date().toISOString().slice(0, 10) };
+    const t = now();
+    d.db
+      .prepare("UPDATE requests SET status = 'retired', pay_tx = ?, paid_at = ?, retired_at = ?, receipt_amount = ?, receipt_reading = ?, receipt_ref = ? WHERE id = ?")
+      .run(res.txHash, t, t, r.amount, JSON.stringify(reading), res.requestId ? `abapay:${res.requestId}` : null, requestId);
+    if (res.txHash) logTx(d, res.txHash as Hex, b.id, "bill", r.purpose, null);
+    const extra = res.token ? ` Your token: ${res.token}` : "";
+    return { ok: true, message: `Paid: ${r.purpose}.${extra}`, request: getRequest(d, requestId) };
+  } catch (e: any) {
+    const raw = String(e?.message ?? e);
+    console.error(`[bill] request #${requestId} failed:`, raw.slice(0, 600));
+    const note = /spend_limit|spend cap/i.test(raw)
+      ? "The agent hit today's USD₮ limit you set. It resets at midnight UTC, or raise it on the owner page."
+      : /approval|checker/i.test(raw)
+        ? "Bills aren't switched on for the store yet. Open the owner page and press Enable bills."
+        : /AbaPay:/.test(raw)
+          ? `AbaPay couldn't complete it: ${raw.replace(/^.*AbaPay:\s*/, "").slice(0, 160)}`
+          : plainReason(raw);
+    d.db.prepare("UPDATE requests SET status = 'failed', note = ? WHERE id = ?").run(note, requestId);
+    return { ok: false, message: "I couldn't pay that bill just now. The owner has been told.", request: getRequest(d, requestId) };
   }
 }
 

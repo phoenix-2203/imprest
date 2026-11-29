@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { decodeFunctionData, type Hex } from "viem";
 import { openDb, now } from "../src/db.js";
-import { ask, decide, retire, submitReceipt, decideReceipt, plainReason, retireWithTx, type Deps } from "../src/engine.js";
+import { ask, askBill, decide, retire, submitReceipt, decideReceipt, plainReason, retireWithTx, type Deps } from "../src/engine.js";
 import { policyAbi, TEXTILE_REACTOR } from "../src/chain.js";
 import type { Call } from "../src/textile.js";
 
@@ -173,4 +173,36 @@ test("a tx that pays the store back (not a vendor) can't retire", async () => {
   deps.readTransfers = async () => ({ ok: true, time: Math.floor(Date.now() / 1000) + 5, transfers: [{ from: "0x00000000000000000000000000000000000000a1", to: "0x00000000000000000000000000000000000000b1", amount: 1800 }] });
   await ask(deps, 1, "2000 diesel");
   assert.equal((await retireWithTx(deps, 1, "0x" + "34".repeat(32) as any)).ok, false);
+});
+
+test("a bill is paid to the biller and closed at once, with the meter token", async () => {
+  const { deps, batches } = world({ open: 1 }); // an open cash advance doesn't block a bill
+  const paid: any[] = [];
+  deps.payBill = async (_b, bill) => (paid.push(bill), { ok: true, status: "SUCCESS", message: "ok", requestId: "ab1", txHash: `0x${"9".repeat(64)}`, token: "1234-5678", raw: {} });
+  const out = await askBill(deps, 1, { kind: "electricity", serviceID: "ikeja-electric", amount: 5000, meter: "45012345678" });
+  assert.equal(out.ok, true);
+  assert.equal(out.request?.status, "retired");
+  assert.match(out.message, /1234-5678/);
+  assert.equal(paid.length, 1);
+  assert.equal(batches.length, 0); // nothing went through the cash contract
+});
+
+test("a large bill waits for the owner; bills count against today's limit", async () => {
+  const { deps } = world();
+  let calls = 0;
+  deps.payBill = async () => (calls++, { ok: true, status: "SUCCESS", message: "ok", requestId: null, txHash: null, token: null, raw: {} });
+  const big = await askBill(deps, 1, { kind: "airtime", serviceID: "mtn", amount: 12000, phone: "08031234567" });
+  assert.equal(big.request?.status, "pending_approval");
+  assert.equal(calls, 0);
+  assert.equal((await decide(deps, big.request!.id, true)).request?.status, "retired");
+  const over = await askBill(deps, 1, { kind: "airtime", serviceID: "mtn", amount: 19000, phone: "08031234567" });
+  assert.equal(over.ok, false); // 30,000 a day, 12,000 already spent on bills
+});
+
+test("a failed bill gives the owner a plain reason", async () => {
+  const { deps } = world();
+  deps.payBill = async () => ({ ok: false, status: "FAILED", message: "Invalid meter number", requestId: null, txHash: null, token: null, raw: {} });
+  const out = await askBill(deps, 1, { kind: "electricity", serviceID: "eko-electric", amount: 2000, meter: "45012345678" });
+  assert.equal(out.request?.status, "failed");
+  assert.match(out.request?.note ?? "", /Invalid meter number/);
 });
