@@ -8,4 +8,4 @@ Things to fix or build, in rough order. Ticked when done.
 - [ ] Demo video (spend-cap hit, receipt refused, owner review, revoke)
 - [ ] Hackathon entry: agent wallet + ERC-8004 id, PayTo, named users, X post
 - [ ] Optional: retire with a cNGN transaction hash (vendor paid onchain = absolute proof)
-- [ ] Optional: Agent402 paid OCR ($0.006/call) instead of local OCR, for extra real-use calls
+- [ ] Optional: real-use paid calls from the buy wallet via a route that takes USD₮ (e.g. Chainstack Celo RPC to verify payouts); Agent402 OCR needs USDC
