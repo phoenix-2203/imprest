@@ -1,0 +1,132 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+
+const run = promisify(execFile);
+
+export type ReceiptKind = "receipt" | "transfer" | "other";
+
+export type Reading = {
+  amount: number | null; // total paid, naira
+  date: string | null; // YYYY-MM-DD
+  payee: string | null; // shop or recipient
+  kind: ReceiptKind;
+  source: "llm" | "ocr"; // who produced the amount
+};
+
+export type Verdict =
+  | { action: "retire"; spent: number; note: string }
+  | { action: "reject"; message: string }
+  | { action: "review"; reason: string; spent: number | null };
+
+// ---------------------------------------------------------------- OCR (on this machine, free)
+
+let worker: any;
+export async function ocr(bytes: Uint8Array): Promise<string> {
+  if (!worker) {
+    const { createWorker } = await import("tesseract.js");
+    worker = await createWorker("eng");
+  }
+  const { data } = await worker.recognize(Buffer.from(bytes));
+  return String(data.text ?? "");
+}
+
+// ---------------------------------------------------------------- amounts straight from the text
+
+/** Every money-looking number in the text, e.g. "₦27,300.00", "N 1,500", "NGN2000". */
+export function amountsIn(text: string): number[] {
+  const out = new Set<number>();
+  const re = /(?:₦|\bN(?:GN)?\s?)?\s?(\d{1,3}(?:[,\s]\d{3})+(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?)/g;
+  for (const m of text.matchAll(re)) {
+    const n = Number(m[1].replace(/[,\s]/g, ""));
+    if (n >= 10 && n < 100_000_000) out.add(n);
+  }
+  return [...out];
+}
+
+/** The amount printed next to a money marker or "total"/"amount", as a fallback when the model can't be reached. */
+export function likelyTotal(text: string): number | null {
+  const lines = text.split(/\n/);
+  const keyed = lines.filter((l) => /total|amount|paid|sent|₦|NGN/i.test(l));
+  const nums = keyed.flatMap(amountsIn);
+  return nums.length ? Math.max(...nums) : null;
+}
+
+// ---------------------------------------------------------------- reading the text (paid per call over x402 via buy)
+
+const CENCORI = "https://gateway.usebuy.ai/cencori/v1/chat/completions";
+
+/** One chat completion on Cencori through the buy CLI, paid in USD₮ from Imprest's buy wallet. */
+export async function buyCompletion(prompt: string): Promise<string> {
+  const body = JSON.stringify({ model: "maximo-atlas-1.3", max_tokens: 256, temperature: 0, messages: [{ role: "user", content: prompt }] });
+  const { stdout } = await run(
+    "buy",
+    ["curl", "--token", "USDT", "--max-amount", "0.02", "-X", "POST", CENCORI, "-H", "content-type: application/json", "-d", body],
+    { timeout: 200_000, maxBuffer: 1_000_000 },
+  );
+  const json = JSON.parse(stdout.slice(stdout.indexOf("{")));
+  return String(json?.choices?.[0]?.message?.content ?? "");
+}
+
+export function readingPrompt(text: string): string {
+  return `You read Nigerian receipts. Below is OCR text from a photo. Reply with ONLY a JSON object:
+{"amount": number|null, "date": "YYYY-MM-DD"|null, "payee": string|null, "kind": "receipt"|"transfer"|"other"}
+amount = the total paid in naira (no commas). kind = "transfer" for a bank/app transfer confirmation, "receipt" for a shop/POS/fuel receipt or invoice, "other" if it is not proof of a payment.
+
+OCR text:
+"""
+${text.slice(0, 3000)}
+"""`;
+}
+
+/** Turns the model's reply into a Reading, and only trusts an amount that is really in the OCR text. */
+export function parseReading(reply: string, text: string): Reading {
+  const found = amountsIn(text);
+  let j: any = {};
+  try {
+    j = JSON.parse(reply.slice(reply.indexOf("{"), reply.lastIndexOf("}") + 1));
+  } catch {}
+  const llmAmount = typeof j.amount === "number" && j.amount > 0 ? j.amount : null;
+  const amount = llmAmount != null && found.some((n) => Math.abs(n - llmAmount) < 0.5) ? llmAmount : likelyTotal(text);
+  return {
+    amount,
+    date: typeof j.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(j.date) ? j.date : null,
+    payee: typeof j.payee === "string" ? j.payee.slice(0, 80) : null,
+    kind: ["receipt", "transfer", "other"].includes(j.kind) ? j.kind : "other",
+    source: amount === llmAmount && llmAmount != null ? "llm" : "ocr",
+  };
+}
+
+export async function readReceipt(bytes: Uint8Array, complete = buyCompletion): Promise<Reading & { text: string }> {
+  const text = await ocr(bytes);
+  let reply = "";
+  try {
+    reply = await complete(readingPrompt(text));
+  } catch (e: any) {
+    console.error("receipt model call failed:", e?.message ?? e);
+  }
+  return { ...parseReading(reply, text), text };
+}
+
+// ---------------------------------------------------------------- the rules
+
+const fmt = (n: number) => `₦${n.toLocaleString("en-NG", { maximumFractionDigits: 2 })}`;
+
+/**
+ * Decides what a receipt is worth against the advance it should close.
+ * The staff member's typed amount (if any) must agree with the receipt; the receipt
+ * can't be for more than the advance; anything unreadable or odd goes to the owner.
+ */
+export function judge(reading: Reading, advance: { amount: number; paidAt: number }, claimed: number | null): Verdict {
+  const r = reading.amount;
+  if (r == null) return { action: "review", reason: "I couldn't read an amount on the receipt.", spent: claimed };
+  if (claimed != null && Math.abs(claimed - r) > Math.max(1, r * 0.01))
+    return { action: "reject", message: `The receipt shows ${fmt(r)}, not ${fmt(claimed)}. Send the receipt for this advance, or the right amount.` };
+  if (r > advance.amount + 0.5)
+    return { action: "reject", message: `That receipt is for ${fmt(r)}, more than your ${fmt(advance.amount)} advance. Send the receipt for what you bought with this advance.` };
+  if (reading.kind === "other") return { action: "review", reason: "This doesn't look like a receipt or transfer.", spent: r };
+  if (reading.date) {
+    const paidDay = new Date(advance.paidAt * 1000).toISOString().slice(0, 10);
+    if (reading.date < paidDay) return { action: "review", reason: `The receipt is dated ${reading.date}, before the advance was paid (${paidDay}).`, spent: r };
+  }
+  return { action: "retire", spent: r, note: `${reading.kind}${reading.payee ? ` · ${reading.payee}` : ""}${reading.date ? ` · ${reading.date}` : ""}` };
+}
