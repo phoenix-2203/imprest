@@ -1,10 +1,13 @@
 import { encodeFunctionData } from "viem";
+import QRCode from "qrcode";
 import { $, api, erc20, esc, naira, TOKENS, txLink, units } from "./shared";
 
-const invite = location.hash.slice(1);
+const [invite, ...flags] = location.hash.slice(1).split("&");
+const autoReturn = flags.includes("return=1");
+const isMobile = /Android|iPhone|iPad/i.test(navigator.userAgent);
 const app = $("#app");
 
-async function render() {
+async function render(): Promise<void> {
   if (!invite) return (app.innerHTML = `<p>Open the link your employer sent you.</p>`);
   const me = await api(`/api/staff/${invite}`);
   app.innerHTML = `
@@ -25,8 +28,11 @@ async function render() {
     me.changeOwed > 0
       ? `<div class=card><h2>Return your change</h2>
          <p>You owe <b>${naira(me.changeOwed)}</b> change from your last advance. It goes back to ${esc(me.business)}'s petty cash.</p>
-         <p><button id=ret>Return ${naira(me.changeOwed)} change</button></p>
-         <p class=muted style="font-size:.85rem">No wallet pop-up? <a id=retLink href="ethereum:${TOKENS.cNGN}@42220/transfer?address=${me.storeWallet}&uint256=${units(me.changeOwed)}">Open in my wallet</a>, or send ${naira(me.changeOwed)} cNGN on Celo to <span class=mono>${esc(me.storeWallet)}</span> and paste the transaction hash: <input id=retHash placeholder="0x…" style="margin-top:.4rem"><button class=ghost id=retCheck style="margin-top:.4rem">I've sent it</button></p>
+         <div id=retWays></div>
+         <details style="margin-top:.6rem"><summary class=muted style="font-size:.85rem">Sent it another way?</summary>
+           <p class=muted style="font-size:.85rem">Send ${naira(me.changeOwed)} cNGN on Celo to <span class=mono>${esc(me.storeWallet)}</span>, then paste the transaction hash:</p>
+           <input id=retHash placeholder="0x…"><button class=ghost id=retCheck style="margin-top:.4rem">I've sent it</button>
+         </details>
          <div id=retOut class=msg></div></div>`
       : ""
   }
@@ -47,10 +53,9 @@ async function render() {
     out.className = "msg bad";
     out.textContent = "I couldn't see that payment yet. If you sent it, it'll be marked within a few minutes.";
   };
-  $("#ret")?.addEventListener("click", async () => {
+  const sendReturn = async () => {
     const out = $("#retOut");
     const eth = (window as any).ethereum;
-    if (!eth) return (out.innerHTML = 'No wallet here. Use "Open in my wallet" below, or open this page inside MiniPay.');
     try {
       const [from] = await eth.request({ method: "eth_requestAccounts" });
       if (String(from).toLowerCase() !== me.staffWallet.toLowerCase()) throw new Error(`This wallet isn't the one on your petty cash profile (${me.staffWallet.slice(0, 6)}…${me.staffWallet.slice(-4)}).`);
@@ -63,7 +68,30 @@ async function render() {
       out.className = "msg bad";
       out.textContent = e?.message ?? String(e);
     }
-  });
+  };
+
+  // How the return is sent depends on where this page is open.
+  const ways = $("#retWays");
+  if (ways && me.changeOwed > 0) {
+    const self = `${location.origin}/staff.html#${invite}&return=1`;
+    const eip681 = `ethereum:${TOKENS.cNGN}@42220/transfer?address=${me.storeWallet}&uint256=${units(me.changeOwed)}`;
+    if ((window as any).ethereum) {
+      // Inside a wallet browser (MiniPay, MetaMask…) or with a browser extension: connect and send.
+      ways.innerHTML = `<button id=ret>Connect wallet and return ${naira(me.changeOwed)}</button>`;
+      $("#ret").addEventListener("click", sendReturn);
+      if (autoReturn) void sendReturn();
+    } else if (isMobile) {
+      // On a phone (e.g. opened from Telegram): hand over to the wallet app with this page and the amount ready.
+      ways.innerHTML = `<p><a class=btn href="https://link.minipay.opera.com/browse?url=${encodeURIComponent(self)}">Return in MiniPay</a></p>
+        <p><a class="btn ghost" href="https://metamask.app.link/dapp/${self.replace(/^https?:\/\//, "")}">Return in MetaMask</a>
+        <a class="btn ghost" href="${eip681}">Other wallet</a></p>`;
+    } else {
+      // Desktop with no wallet: scan with the phone wallet.
+      const qr = await QRCode.toDataURL(eip681, { margin: 1, width: 220 });
+      ways.innerHTML = `<p>Scan with your phone wallet. The amount and address are filled in:</p><img src="${qr}" alt="Payment QR" width=220 height=220>
+        <p class=muted style="font-size:.85rem">Or open this page on your phone.</p>`;
+    }
+  }
   $("#retCheck")?.addEventListener("click", () => {
     const h = $<HTMLInputElement>("#retHash").value.trim();
     if (/^0x[0-9a-fA-F]{64}$/.test(h)) void confirmReturn(h);
