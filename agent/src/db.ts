@@ -27,7 +27,7 @@ export type Staff = {
   invite_token: string; // one-time Telegram link for this staff member
 };
 
-export type RequestStatus = "pending_approval" | "approved" | "paid" | "retired" | "rejected" | "failed";
+export type RequestStatus = "pending_approval" | "approved" | "paid" | "review" | "retired" | "rejected" | "failed";
 
 export type PettyRequest = {
   id: number;
@@ -45,6 +45,8 @@ export type PettyRequest = {
   receipt_amount: number | null;
   receipt_hash: string | null;
   retire_tx: string | null;
+  receipt_reading: string | null; // JSON: what the receipt says (amount, date, payee, kind)
+  review_reason: string | null; // why the owner was asked to look at the receipt
   note: string | null;
   created_at: number;
   paid_at: number | null;
@@ -113,6 +115,12 @@ export function openDb(dataDir: string, file = "imprest.db"): DatabaseSync {
   const db = new DatabaseSync(file === ":memory:" ? ":memory:" : path.join(dataDir, file));
   db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
   db.exec(SCHEMA);
+  // Columns added after the first live run; ignore "duplicate column" on databases that have them.
+  for (const col of ["receipt_reading TEXT", "review_reason TEXT"]) {
+    try {
+      db.exec(`ALTER TABLE requests ADD COLUMN ${col}`);
+    } catch {}
+  }
   return db;
 }
 
