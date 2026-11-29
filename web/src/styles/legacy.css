@@ -1,0 +1,37 @@
+/* Old page styles, re-pointed at the new tokens and scoped to .imp-legacy so they can't leak.
+   Removed once every page uses the imp- components. */
+.imp-legacy { max-width: 960px; margin: 0 auto; padding: 1.5rem clamp(1rem, 4vw, 2rem) 4rem; }
+.imp-legacy h1 { font-size: clamp(2rem, 1.5rem + 2vw, 2.75rem); margin: 0.5rem 0 1rem; }
+.imp-legacy h2 { font-size: 1.375rem; }
+.imp-legacy p.lead { color: var(--ink-2); font-size: 1.0625rem; max-width: 60ch; }
+.imp-legacy .card { background: var(--card); border: 1px solid var(--rule); border-radius: var(--r-card); padding: 1.25rem; margin: 1rem 0; overflow-x: auto; }
+.imp-legacy label { display: block; font-size: 0.8125rem; color: var(--ink-2); margin: 0.6rem 0 0.25rem; }
+.imp-legacy input, .imp-legacy select, .imp-legacy textarea { width: 100%; min-height: 44px; padding: 0.6rem 0.75rem; border: 1px solid var(--field); border-radius: var(--r-input); background: var(--card); }
+.imp-legacy button, .imp-legacy .btn { display: inline-flex; align-items: center; min-height: 40px; background: var(--grad); color: var(--on-green); border: 0; border-radius: 999px; padding: 0.55rem 1rem; font-weight: 600; cursor: pointer; text-decoration: none; margin: 0.15rem 0; }
+.imp-legacy button.ghost, .imp-legacy .btn.ghost { background: var(--card); color: var(--ink); border: 1px solid var(--field); }
+.imp-legacy button.danger { background: var(--stamp-red); color: var(--card); }
+.imp-legacy button:disabled { opacity: 0.55; cursor: wait; }
+.imp-legacy .row { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 0.75rem; }
+.imp-legacy .steps { list-style: none; padding: 0; counter-reset: s; }
+.imp-legacy .steps li { counter-increment: s; position: relative; padding: 0.5rem 0 0.5rem 2.4rem; color: var(--ink-2); }
+.imp-legacy .steps li::before { content: counter(s); position: absolute; left: 0; top: 0.45rem; width: 1.75rem; height: 1.75rem; border-radius: 50%; border: 1px solid var(--field); display: grid; place-items: center; font: 600 0.8125rem/1 var(--font-mono); }
+.imp-legacy .steps li.done { color: var(--ink); }
+.imp-legacy .steps li.done::before { content: "✓"; background: var(--grad); color: var(--on-green); border: 0; }
+.imp-legacy .steps li.now { color: var(--ink); font-weight: 600; }
+.imp-legacy table { width: 100%; border-collapse: collapse; font-size: 0.9375rem; }
+.imp-legacy td, .imp-legacy th { text-align: left; padding: 0.55rem 0.5rem; border-bottom: 1px solid var(--rule); }
+.imp-legacy th { color: var(--ink-2); font: 500 0.75rem/1.2 var(--font-mono); text-transform: uppercase; letter-spacing: 0.05em; }
+.imp-legacy .pill { display: inline-block; font-size: 0.75rem; padding: 0.1rem 0.5rem; border-radius: 999px; background: var(--paper-2); }
+.imp-legacy .pill.paid { background: var(--amber-wash); color: var(--amber); }
+.imp-legacy .pill.retired { background: var(--green-wash); color: var(--green-700); }
+.imp-legacy .pill.failed, .imp-legacy .pill.rejected { background: var(--red-wash); color: var(--stamp-red); }
+.imp-legacy .mono { font-family: var(--font-mono); font-size: 0.875rem; word-break: break-all; }
+.imp-legacy .muted { color: var(--ink-2); }
+.imp-legacy .msg { margin-top: 0.7rem; font-size: 0.9375rem; }
+.imp-legacy .msg.bad { color: var(--stamp-red); }
+.imp-legacy .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 0.75rem; }
+.imp-legacy .kpis > div { background: var(--card); border: 1px solid var(--rule); border-radius: 12px; padding: 0.85rem; color: var(--ink-2); font-size: 0.875rem; }
+.imp-legacy .kpis b { display: block; color: var(--ink); font: 500 1.75rem/1.1 var(--font-display); }
+.imp-legacy td button { min-height: 32px; padding: 0.3rem 0.6rem; font-size: 0.8125rem; }
+.imp-legacy .wallets { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0.5rem 0; }
+.imp-legacy .wallet { display: inline-flex; align-items: center; gap: 0.5rem; }
