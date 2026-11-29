@@ -24,7 +24,10 @@ const app = makeApi({
 app.get("/config.json", (c) => c.json({ factory: config.factory(), bot: me.username }));
 app.use("/*", serveStatic({ root: "../web/dist" }));
 
-serve({ fetch: app.fetch, port: config.port }, () => console.log(`Imprest on :${config.port} · bot @${me.username}`));
+// Only reachable through the reverse proxy (Caddy), never directly from outside.
+serve({ fetch: app.fetch, port: config.port, hostname: process.env.HOST ?? "127.0.0.1" }, () =>
+  console.log(`Imprest on 127.0.0.1:${config.port} · bot @${me.username}`),
+);
 bot.start({ drop_pending_updates: true, onStart: () => console.log("bot polling") });
 
 for (const sig of ["SIGINT", "SIGTERM"] as const) process.on(sig, () => bot.stop().finally(() => process.exit(0)));
