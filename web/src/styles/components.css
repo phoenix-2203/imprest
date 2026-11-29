@@ -67,7 +67,7 @@
 
 /* ---------- stamps ---------- */
 .imp-stamp { --c: var(--ink-2); display: inline-flex; align-items: center; gap: 0.3em; padding: 0.22em 0.55em 0.18em; border: 2px solid var(--c); border-radius: var(--r-stamp); color: var(--c); font: 700 0.75rem/1 var(--font-mono); letter-spacing: 0.1em; text-transform: uppercase; transform: rotate(var(--rot, -4deg)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) 35%, transparent); mask-image: radial-gradient(circle at 30% 40%, #000 60%, rgb(0 0 0 / 0.82) 61%, #000 75%); white-space: nowrap; vertical-align: middle; }
-.imp-stamp--lg { font-size: 1.125rem; border-width: 3px; padding: 0.3em 0.7em 0.25em; }
+.imp-stamp--lg { font-size: 1.125rem; border-width: 3px; padding: 0.3em 0.7em 0.25em; margin-block: 0.35rem; }
 .imp-stamp--paid, .imp-stamp--retired, .imp-stamp--on { --c: var(--green-700); }
 .imp-stamp--review, .imp-stamp--pending, .imp-stamp--open { --c: var(--amber); }
 .imp-stamp--refused, .imp-stamp--rejected, .imp-stamp--failed, .imp-stamp--off { --c: var(--stamp-red); }

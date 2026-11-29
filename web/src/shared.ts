@@ -28,15 +28,7 @@ export const txLink = (h?: string | null, label = "view") => (h ? `<a href="http
 export const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector(sel) as T;
 export const esc = (s: unknown) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 
-export async function api<T = any>(path: string, init: RequestInit & { token?: string } = {}): Promise<T> {
-  const headers: Record<string, string> = { ...(init.headers as Record<string, string>) };
-  if (init.token) headers["x-owner-token"] = init.token;
-  if (init.body && typeof init.body === "string") headers["content-type"] = "application/json";
-  const res = await fetch(path, { ...init, headers });
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(body.error ?? `HTTP ${res.status}`);
-  return body as T;
-}
+export { api } from "./api";
 
 /** Old pages call header(); it now mounts the new site chrome. */
 export function header(active: string) {
