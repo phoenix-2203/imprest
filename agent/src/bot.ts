@@ -12,6 +12,11 @@ import type { Business, PettyRequest, Staff } from "./db.js";
 
 const NAIRA_PER_USD = Number(process.env.NAIRA_PER_USD ?? "1440"); // rough, for the low-float warning only
 const LOW_FLOAT_REQUESTS = Number(process.env.LOW_FLOAT_REQUESTS ?? "3");
+/** A "Return change" button that opens the staff page (Telegram only accepts https links). */
+const returnButton = (invite: string, owed: number) =>
+  config.publicUrl.startsWith("https://") && owed > 0
+    ? new InlineKeyboard().url(`Return ₦${owed.toLocaleString("en-NG")} change`, `${config.publicUrl}/staff.html#${invite}`)
+    : undefined;
 const tx = (h?: string | null) => (h ? `https://celoscan.io/tx/${h}` : "");
 
 export function makeBot(deps: Deps): Bot {
@@ -173,7 +178,11 @@ export function makeBot(deps: Deps): Bot {
   async function doReceipt(ctx: Context, s: Staff, saved: { file: string; bytes: Uint8Array }, claimed: number | null) {
     await ctx.replyWithChatAction("typing");
     const out = await submitReceipt(deps, s.id, saved.bytes, saved.file, claimed);
-    await ctx.reply(out.message + (out.request?.retire_tx && out.request.status === "retired" ? `\n${tx(out.request.retire_tx)}` : ""), { link_preview_options: { is_disabled: true } });
+    const owedNow = out.request?.status === "retired" ? changeOwed(db, s.id) : 0;
+    await ctx.reply(out.message + (out.request?.retire_tx && out.request.status === "retired" ? `\n${tx(out.request.retire_tx)}` : ""), {
+      link_preview_options: { is_disabled: true },
+      reply_markup: returnButton(s.invite_token, owedNow),
+    });
     await afterOutcome(out.request, out);
   }
 
@@ -199,7 +208,9 @@ export function makeBot(deps: Deps): Bot {
     const owed = changeOwed(db, s.id);
     if (owed > 0) {
       const b = business(s.business_id);
-      await ctx.reply(`Reminder: you still owe ₦${fmt(owed)} change. Send it as cNGN to ${b.wallet} and I'll mark it returned.`);
+      await ctx.reply(`Reminder: you still owe ₦${fmt(owed)} change. Tap below to send it back, or send cNGN to ${b.wallet} and I'll mark it returned.`, {
+        reply_markup: returnButton(s.invite_token, owed),
+      });
     }
     await ctx.replyWithChatAction("typing");
     const out = await ask(deps, s.id, ctx.message.text);
