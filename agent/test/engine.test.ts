@@ -139,3 +139,18 @@ test("owners never see raw API errors", () => {
   assert.match(plainReason("weird {json} blob"), /nothing was paid/);
   assert.doesNotMatch(plainReason('{"code":"x"}'), /[{}]/);
 });
+
+test("a request below Textile's minimum swap buys the minimum and pays", async () => {
+  const { deps, batches } = world({ balance: 0n });
+  const wanted: bigint[] = [];
+  deps.bufferNaira = 0;
+  deps.quote = async (_t, want) => {
+    wanted.push(want);
+    if (want < 1441028000n) throw new Error('Textile 400: {"message":"buyAmount is below the RFQ minimum (1441028000 atomic units)"}');
+    return { rfqId: "r", claimToken: "c", takerPays: 1n, buyAmount: want, rateRay: 0n, expiresAt: Date.now() + 30000, reactor: TEXTILE_REACTOR, swap: { to: TEXTILE_REACTOR, data: "0xabcd", value: 0n } };
+  };
+  const out = await ask(deps, 1, "200 x402 test");
+  assert.equal(out.request?.status, "paid");
+  assert.deepEqual(wanted, [200_000_000n, 1441028000n]);
+  assert.equal(batches.length, 2);
+});

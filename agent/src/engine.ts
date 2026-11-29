@@ -112,7 +112,15 @@ export async function pay(d: Deps, requestId: number): Promise<Outcome> {
     if (have < amount) {
       // Buy what's missing plus a buffer, so not every request triggers a swap.
       const want = amount - have + toUnits(d.bufferNaira);
-      const q = await d.quote(b.wallet as Address, want);
+      let q: FirmQuote;
+      try {
+        q = await d.quote(b.wallet as Address, want);
+      } catch (e: any) {
+        // Textile has a minimum size per swap (about $1). Buy the minimum; the rest stays in the float.
+        const min = String(e?.message ?? "").match(/below the RFQ minimum \((\d+) atomic/);
+        if (!min) throw e;
+        q = await d.quote(b.wallet as Address, BigInt(min[1]));
+      }
       if (Date.now() >= q.expiresAt) throw new Error("Quote expired before we could use it");
       const cTx = await d.run(b, conversionCalls(q, TOKENS.USDT));
       await d.reportSwap(q, cTx);
