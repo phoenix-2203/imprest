@@ -4,6 +4,21 @@ import { $, api, erc20, esc, naira, TOKENS, txLink, units } from "./shared";
 
 const [invite, ...flags] = location.hash.slice(1).split("&");
 const autoReturn = flags.includes("return=1");
+/** Every wallet in this browser (EIP-6963: Rabby, Zerion, MetaMask… side by side), else window.ethereum. */
+async function injectedWallets(): Promise<{ name: string; icon?: string; provider: any }[]> {
+  const found = new Map<string, { name: string; icon?: string; provider: any }>();
+  const onAnnounce = (e: any) => found.set(e.detail.info.uuid, { name: e.detail.info.name, icon: e.detail.info.icon, provider: e.detail.provider });
+  window.addEventListener("eip6963:announceProvider", onAnnounce);
+  window.dispatchEvent(new Event("eip6963:requestProvider"));
+  await new Promise((r) => setTimeout(r, 300));
+  window.removeEventListener("eip6963:announceProvider", onAnnounce);
+  if (found.size) return [...found.values()];
+  const eth = (window as any).ethereum;
+  if (!eth) return [];
+  const name = eth.isMiniPay ? "MiniPay" : eth.isRabby ? "Rabby" : eth.isZerion ? "Zerion" : eth.isMetaMask ? "MetaMask" : "your wallet";
+  return [{ name, provider: eth }];
+}
+
 const isMobile = /Android|iPhone|iPad/i.test(navigator.userAgent);
 const app = $("#app");
 
@@ -53,12 +68,12 @@ async function render(): Promise<void> {
     out.className = "msg bad";
     out.textContent = "I couldn't see that payment yet. If you sent it, it'll be marked within a few minutes.";
   };
-  const sendReturn = async () => {
+  const sendReturn = async (eth: any) => {
     const out = $("#retOut");
-    const eth = (window as any).ethereum;
+    out.className = "msg";
     try {
       const [from] = await eth.request({ method: "eth_requestAccounts" });
-      if (String(from).toLowerCase() !== me.staffWallet.toLowerCase()) throw new Error(`This wallet isn't the one on your petty cash profile (${me.staffWallet.slice(0, 6)}…${me.staffWallet.slice(-4)}).`);
+      if (String(from).toLowerCase() !== me.staffWallet.toLowerCase()) throw new Error(`This wallet isn't the one on your petty cash profile (${me.staffWallet.slice(0, 6)}…${me.staffWallet.slice(-4)}). Switch account in your wallet and try again.`);
       await eth.request({ method: "wallet_switchEthereumChain", params: [{ chainId: "0xa4ec" }] }).catch(() => {});
       const data = encodeFunctionData({ abi: erc20, functionName: "transfer", args: [me.storeWallet, units(me.changeOwed)] });
       out.textContent = "Confirm in your wallet…";
@@ -66,7 +81,7 @@ async function render(): Promise<void> {
       await confirmReturn(hash);
     } catch (e: any) {
       out.className = "msg bad";
-      out.textContent = e?.message ?? String(e);
+      out.textContent = e?.code === 4001 ? "You cancelled it in your wallet." : (e?.message ?? String(e));
     }
   };
 
@@ -74,22 +89,50 @@ async function render(): Promise<void> {
   const ways = $("#retWays");
   if (ways && me.changeOwed > 0) {
     const self = `${location.origin}/staff.html#${invite}&return=1`;
+    const bare = self.replace(/^https?:\/\//, "");
     const eip681 = `ethereum:${TOKENS.cNGN}@42220/transfer?address=${me.storeWallet}&uint256=${units(me.changeOwed)}`;
-    if ((window as any).ethereum) {
-      // Inside a wallet browser (MiniPay, MetaMask…) or with a browser extension: connect and send.
-      ways.innerHTML = `<button id=ret>Connect wallet and return ${naira(me.changeOwed)}</button>`;
-      $("#ret").addEventListener("click", sendReturn);
-      if (autoReturn) void sendReturn();
+    const wallets = await injectedWallets();
+    if (wallets.length) {
+      // A wallet browser (MiniPay, MetaMask…) or browser extensions (Rabby, Zerion, MetaMask…): pick one, connect and send.
+      ways.innerHTML = `<p>Return ${naira(me.changeOwed)} with:</p><div class=wallets></div>`;
+      const list = ways.querySelector(".wallets")!;
+      for (const w of wallets) {
+        const btn = document.createElement("button");
+        btn.className = "wallet";
+        if (w.icon) {
+          const img = document.createElement("img");
+          img.src = w.icon;
+          img.alt = "";
+          img.width = img.height = 22;
+          btn.append(img);
+        }
+        btn.append(w.name);
+        btn.addEventListener("click", () => sendReturn(w.provider));
+        list.append(btn);
+      }
+      if (autoReturn && wallets.length === 1) void sendReturn(wallets[0].provider);
     } else if (isMobile) {
-      // On a phone (e.g. opened from Telegram): hand over to the wallet app with this page and the amount ready.
-      ways.innerHTML = `<p><a class=btn href="https://link.minipay.opera.com/browse?url=${encodeURIComponent(self)}">Return in MiniPay</a></p>
-        <p><a class="btn ghost" href="https://metamask.app.link/dapp/${self.replace(/^https?:\/\//, "")}">Return in MetaMask</a>
-        <a class="btn ghost" href="${eip681}">Other wallet</a></p>`;
+      // On a phone (e.g. opened from Telegram): open this page, amount ready, inside the wallet app they use.
+      const apps: [string, string][] = [
+        ["MiniPay", `https://link.minipay.opera.com/browse?url=${encodeURIComponent(self)}`],
+        ["MetaMask", `https://metamask.app.link/dapp/${bare}`],
+        ["Trust Wallet", `https://link.trustwallet.com/open_url?coin_id=60&url=${encodeURIComponent(self)}`],
+        ["Coinbase Wallet", `https://go.cb-w.com/dapp?cb_url=${encodeURIComponent(self)}`],
+      ];
+      ways.innerHTML = `<p>Return ${naira(me.changeOwed)} with:</p>
+        <div class=wallets>${apps.map(([n, u]) => `<a class="btn wallet" href="${u}">${n}</a>`).join("")}
+        <a class="btn wallet ghost" href="${eip681}">Other wallet app</a></div>
+        <p class=muted style="font-size:.85rem">Using Rabby, Zerion or another wallet? <a href=# id=copySelf>Copy this page's link</a> and open it in your wallet's browser.</p>`;
+      $("#copySelf").addEventListener("click", async (e) => {
+        e.preventDefault();
+        await navigator.clipboard.writeText(self).catch(() => {});
+        (e.target as HTMLElement).textContent = "Link copied";
+      });
     } else {
-      // Desktop with no wallet: scan with the phone wallet.
+      // Desktop with no wallet extension: scan with the phone wallet.
       const qr = await QRCode.toDataURL(eip681, { margin: 1, width: 220 });
       ways.innerHTML = `<p>Scan with your phone wallet. The amount and address are filled in:</p><img src="${qr}" alt="Payment QR" width=220 height=220>
-        <p class=muted style="font-size:.85rem">Or open this page on your phone.</p>`;
+        <p class=muted style="font-size:.85rem">Or install a wallet extension (Rabby, MetaMask, Zerion…) and reload this page.</p>`;
     }
   }
   $("#retCheck")?.addEventListener("click", () => {
