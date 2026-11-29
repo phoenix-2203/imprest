@@ -28,6 +28,8 @@ app.use("/*", serveStatic({ root: "../web/dist" }));
 serve({ fetch: app.fetch, port: config.port, hostname: process.env.HOST ?? "127.0.0.1" }, () =>
   console.log(`Imprest on 127.0.0.1:${config.port} · bot @${me.username}`),
 );
-bot.start({ drop_pending_updates: true, onStart: () => console.log("bot polling") });
+// NO_BOT=1 serves the web and API only (e.g. a local dashboard while the VPS runs the bot).
+if (process.env.NO_BOT !== "1") bot.start({ drop_pending_updates: true, onStart: () => console.log("bot polling") });
+else console.log("bot not started (NO_BOT=1)");
 
 for (const sig of ["SIGINT", "SIGTERM"] as const) process.on(sig, () => bot.stop().finally(() => process.exit(0)));
