@@ -98,7 +98,7 @@ test("a receipt above the advance is refused", async () => {
 });
 
 const fakeReader = (text: string, amount: number | null, kind: "receipt" | "transfer" | "other" = "receipt") => async () => ({
-  amount, date: null, payee: null, kind, source: "llm" as const, text,
+  amount, date: new Date().toISOString().slice(0, 10), payee: null, kind, source: "llm" as const, text,
 });
 
 test("a read receipt that matches retires; the same receipt can't be used twice", async () => {

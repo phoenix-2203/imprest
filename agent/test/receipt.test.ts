@@ -86,3 +86,13 @@ test("dates in the formats Nigerian receipts use", () => {
   assert.equal(dateFromText("Date: 23/11/2026"), "2026-11-23");
   assert.equal(dateFromText("2026-11-28 10:00"), "2026-11-28");
 });
+
+test("a cropped slip: amount still read, missing date goes to the owner", () => {
+  const cropped = "Transaction detail\nOPay\nTo HAZZAN OLAMIDE BARUWA\n#2,000.00\nSuccessful\nPayment successful Submitted to bank Received by bank";
+  const r = parseReading("", cropped);
+  assert.equal(r.amount, 2000);
+  assert.equal(r.date, null);
+  const v = judge(r, adv, null, cropped);
+  assert.equal(v.action, "review");
+  assert.match((v as any).reason, /date/);
+});
