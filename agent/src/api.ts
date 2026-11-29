@@ -2,7 +2,7 @@ import { Hono, type Context } from "hono";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { getAddress, isAddress, type Address } from "viem";
-import { ask, retire, type Deps } from "./engine.js";
+import { ask, submitReceipt, type Deps } from "./engine.js";
 import { buildBook, bookCsv, bookHtml } from "./report.js";
 import { token, now, type Business, type Staff } from "./db.js";
 import { fromUnits } from "./chain.js";
@@ -152,14 +152,14 @@ export function makeApi(d: ApiDeps): Hono {
     const form = await c.req.formData();
     const file = form.get("photo");
     const amount = Number(form.get("amount"));
-    if (!(file instanceof File) || !(amount > 0)) return c.json({ error: "a photo and the amount are required" }, 400);
+    if (!(file instanceof File)) return c.json({ error: "a photo of the receipt is required" }, 400);
     if (file.size > 8_000_000) return c.json({ error: "photo too large" }, 413);
     const bytes = new Uint8Array(await file.arrayBuffer());
     const dir = path.join(d.dataDir, "receipts");
     mkdirSync(dir, { recursive: true });
     const p = path.join(dir, `web-${s.id}-${Date.now()}.jpg`);
     writeFileSync(p, bytes);
-    const out = await retire(d.engine, s.id, bytes, amount, p);
+    const out = await submitReceipt(d.engine, s.id, bytes, p, amount > 0 ? amount : null);
     return c.json({ ok: out.ok, message: out.message, tx: out.request?.retire_tx });
   });
 

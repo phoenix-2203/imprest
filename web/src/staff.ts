@@ -14,7 +14,7 @@ async function render() {
       ? `<div class=card><h2>Retire your advance</h2>
          <p>You have ${naira(me.open[0].amount)} for ${esc(me.open[0].purpose)} open. Upload the receipt and the amount it shows.</p>
          <label>Receipt photo</label><input id=photo type=file accept="image/*" capture=environment>
-         <label>Amount on the receipt (₦)</label><input id=amt type=number min=1>
+         <label>Amount on the receipt (₦, optional: I read it from the photo)</label><input id=amt type=number min=1>
          <p><button id=retire>Send receipt</button></p><div id=rout class=msg></div></div>`
       : `<div class=card><h2>Ask for petty cash</h2>
          <label>Amount and what it's for</label><input id=text placeholder="8000 diesel for generator">
@@ -32,11 +32,11 @@ async function render() {
     const out = $("#rout");
     const file = $<HTMLInputElement>("#photo").files?.[0];
     const amount = $<HTMLInputElement>("#amt").value;
-    if (!file || !amount) return (out.textContent = "Add the photo and the amount.");
+    if (!file) return (out.textContent = "Add a photo of the receipt.");
     const form = new FormData();
     form.set("photo", file);
-    form.set("amount", amount);
-    out.textContent = "Sending…";
+    if (amount) form.set("amount", amount);
+    out.textContent = "Reading your receipt…";
     const r = await fetch(`/api/staff/${invite}/receipt`, { method: "POST", body: form }).then((x) => x.json());
     out.className = r.ok ? "msg" : "msg bad";
     out.innerHTML = `${esc(r.message ?? r.error)} ${txLink(r.tx)}`;
