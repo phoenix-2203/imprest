@@ -1,11 +1,11 @@
 import { icon } from "./icons";
 import { applyGuilloche } from "./guilloche";
 
-const MARK = `<svg viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="imp-mark" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1A7A53"/><stop offset="1" stop-color="#0E5A41"/></linearGradient></defs><rect x="1" y="1" width="30" height="30" rx="8" fill="url(#imp-mark)"/><path d="M9 6h14v19.5l-1.75-1.4-1.75 1.4-1.75-1.4-1.75 1.4-1.75-1.4-1.75 1.4-1.75-1.4L9 25.5z" fill="#FFFDF8"/><path d="M11.5 10h9M11.5 13h9M11.5 16h5.5" stroke="#0E5A41" stroke-width="1.3" stroke-linecap="round"/><rect x="15.2" y="17.9" width="6" height="2.6" rx="1" fill="#F3EA6A"/><path d="M11.5 21.6h9.5M11.5 23h9.5" stroke="#0E5A41" stroke-width=".8"/></svg>`;
+const MARK = `<svg viewBox="0 0 64 64" aria-hidden="true"><defs><linearGradient id="imp-mark" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2EE59D"/><stop offset=".55" stop-color="#00B39B"/><stop offset="1" stop-color="#0A6B57"/></linearGradient></defs><rect x="4" y="4" width="56" height="56" rx="18" fill="#0B1F17"/><circle cx="32" cy="19" r="6.5" fill="url(#imp-mark)"/><rect x="26" y="29" width="12" height="22" rx="6" fill="url(#imp-mark)"/></svg>`;
 
 const isDark = () => {
   const t = document.documentElement.dataset.theme;
-  return t ? t === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
+  return t === "dark"; // light is the default; dark only when chosen
 };
 
 function paintToggle(btn: HTMLButtonElement) {
@@ -41,10 +41,6 @@ export function chrome(active: string, opts: { nav?: boolean; footer?: boolean }
     try {
       localStorage.setItem("imprest.theme", next);
     } catch {}
-    paintToggle(btn);
-    applyGuilloche();
-  });
-  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
     paintToggle(btn);
     applyGuilloche();
   });
