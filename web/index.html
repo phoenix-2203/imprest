@@ -3,15 +3,14 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
-    <meta name="color-scheme" content="light dark" />
-    <meta name="theme-color" content="#F6F3EA" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#0E1411" media="(prefers-color-scheme: dark)" />
-    <script>try{var t=localStorage.getItem("imprest.theme");if(t==="light"||t==="dark")document.documentElement.dataset.theme=t}catch(e){}</script>
+    <meta name="color-scheme" content="light" />
+    <meta name="theme-color" content="#FBFCFA" />
+    <script>try{var t=localStorage.getItem("imprest.theme");if(t==="dark")document.documentElement.dataset.theme=t}catch(e){}</script>
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/brand/apple-touch-icon.png" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="preload" href="/fonts/geist.woff2" as="font" type="font/woff2" crossorigin />
-    <link rel="preload" href="/fonts/newsreader.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/fonts/newsreader-italic.woff2" as="font" type="font/woff2" crossorigin />
     <title>Imprest · Petty cash that keeps its own books</title>
     <meta name="description" content="Staff ask for petty cash on Telegram. An agent pays them in a local stablecoin from a dollar float, inside limits you set, and won't pay again until they bring a receipt. On Celo." />
     <meta property="og:title" content="Imprest · Petty cash that keeps its own books" />
@@ -21,32 +20,42 @@
   <body>
     <main id="main">
       <!-- 1 · hero -->
-      <section class="imp-hero imp-guilloche" aria-labelledby="hero-title">
+      <section class="imp-hero imp-aurora" aria-labelledby="hero-title">
         <div class="imp-wrap imp-split">
           <div>
-            <p class="imp-eyebrow">For small businesses · on Celo</p>
-            <h1 id="hero-title">Petty cash that keeps <em>its own books.</em></h1>
-            <p class="imp-lead">Your staff ask on Telegram. Imprest checks the limits you set, pays them in a local-currency stablecoin from a float you keep in dollars, and won't pay anyone again until they bring the receipt.</p>
+            <p class="imp-pill"><span aria-hidden="true">●</span> Live on Celo · paid in local stablecoins</p>
+            <h1 id="hero-title">Petty cash that <em>keeps its own</em> books.</h1>
+            <p class="imp-lead">Staff ask on Telegram. An agent checks your limits, pays them from a dollar float, and won't pay again until the receipt comes in.</p>
             <div class="imp-btns">
-              <a class="imp-btn imp-btn--primary imp-btn--lg" href="/owner.html">Set up for my business</a>
-              <a class="imp-btn imp-btn--ghost imp-btn--lg" href="/proof.html">See every transaction</a>
+              <a class="imp-btn imp-btn--primary imp-btn--lg" href="/owner.html">Set up my business</a>
+              <a class="imp-btn imp-btn--ghost imp-btn--lg" href="#fiddle">Try to fiddle it →</a>
             </div>
-            <ul class="imp-hero__facts">
-              <li>Limits enforced by a contract, not trust</li>
-              <li>One receipt, one advance</li>
-              <li>Switch the agent off in one tap</li>
+            <ul class="imp-rails" aria-label="Built on">
+              <li>Celo</li><li>Textile FX</li><li>Altana</li><li>Tether</li><li>AbaPay</li>
             </ul>
           </div>
-          <div class="imp-scene" id="scene" role="img" aria-label="Example: Tunde asks for ₦8,000 for diesel on Telegram, is paid in cNGN, sends a ₦7,850 receipt, and the line in the petty cash book is stamped retired.">
-            <span class="imp-tag imp-scene__label">Example</span>
-            <div class="imp-phone">
-              <div class="imp-phone__bar"><span class="imp-phone__avatar">I</span><div><b>Imprest</b><small>petty cash · Ade Stores</small></div></div>
-              <div class="imp-phone__chat" id="chat"></div>
+          <div class="imp-herostage" role="img" aria-label="Example owner app: a $412.60 dollar float, a request from Bisi waiting for approval, and today's payouts to Tunde and Kemi plus an airtime bill.">
+            <span class="imp-tag imp-herostage__tag">Example</span>
+            <div class="imp-floatcard imp-herostage__card" aria-hidden="true">
+              <div class="imp-herostage__cardtop"><span class="imp-herostage__chip"></span><span class="imp-mono">FLOAT · ADE STORES</span></div>
+              <p class="imp-money imp-herostage__cardsum">$412.60</p>
+              <div class="imp-herostage__cardbot"><small>₦594,100 ready to pay</small><span class="imp-mono">•••• 9F21</span></div>
             </div>
-            <div class="imp-scene__ledger imp-card imp-card--float">
-              <div class="imp-scene__ledger-head"><b>Petty cash book</b><span class="imp-muted">Nov 2026</span></div>
-              <table class="imp-ledger imp-ledger--mini"><tbody id="sceneRows"></tbody></table>
+            <div class="imp-device" aria-hidden="true">
+              <div class="imp-device__screen">
+                <div class="imp-device__top"><span>9:41</span><span>Ade Stores</span></div>
+                <div class="imp-device__bal"><small>Float</small><b>$412.60</b><span>≈ ₦594,100 ready</span><div class="imp-meter__bar"><div class="imp-meter__fill" style="--v:42%"></div></div><em>₦42,000 of ₦100,000 paid out today</em></div>
+                <p class="imp-device__lbl">Needs you</p>
+                <div class="imp-device__row"><span class="imp-av imp-av--t">B</span><div><b>Bisi · ₦15,000</b><small>printer repair · above ₦10,000</small></div><span class="imp-device__btn">Approve</span></div>
+                <p class="imp-device__lbl">Today</p>
+                <div class="imp-device__row"><span class="imp-av imp-av--g">T</span><div><b>Tunde · ₦8,000</b><small>diesel · receipt ₦7,850</small></div><span class="imp-pillst imp-pillst--ok">Retired</span></div>
+                <div class="imp-device__row"><span class="imp-av imp-av--b">K</span><div><b>Kemi · ₦2,500</b><small>transport · 2h ago</small></div><span class="imp-pillst imp-pillst--wait">Open</span></div>
+                <div class="imp-device__row"><span class="imp-av imp-av--p">A</span><div><b>Airtime · ₦1,000</b><small>paid to the biller</small></div><span class="imp-pillst imp-pillst--ok">Paid</span></div>
+              </div>
             </div>
+            <div class="imp-float imp-float--1" aria-hidden="true"><b>✓ Paid ₦8,000</b><small>to Tunde's wallet</small></div>
+            <div class="imp-float imp-float--2" aria-hidden="true"><b>Receipt matched</b><small>ref 0000…5678 · once only</small></div>
+            <div class="imp-float imp-float--3" aria-hidden="true">🔒 Agent can't change limits</div>
           </div>
         </div>
       </section>
@@ -198,7 +207,7 @@
       </section>
 
       <!-- 10 · final CTA -->
-      <section class="imp-section imp-cta imp-guilloche" aria-labelledby="cta-title">
+      <section class="imp-section imp-cta imp-aurora" aria-labelledby="cta-title">
         <div class="imp-wrap" style="text-align:center">
           <h2 id="cta-title">Close this month's book <em>before</em> it opens.</h2>
           <p class="imp-lead" style="margin-inline:auto">About ten minutes to set up: a passkey wallet, some USD₮, your limits, your staff.</p>

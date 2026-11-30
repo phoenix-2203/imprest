@@ -13,47 +13,6 @@ chrome("/");
 const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector(s) as T;
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-// ------------------------------------------------------------------ hero scene (example, uses the bot's real wording)
-
-const BUBBLE = {
-  ask: `<div class="imp-bubble imp-bubble--me">8000 diesel for generator</div>`,
-  checks: `<div class="imp-bubble"><ul class="imp-checks" data-tick><li>On Ade Stores' staff list</li><li>Under your ₦10,000 limit</li><li>₦25,000 left today</li><li>No advance waiting for a receipt</li></ul></div>`,
-  paid: `<div class="imp-bubble">Sent ₦8,000 cNGN for diesel for generator. Send a photo of the receipt here when you have it.<span class="imp-bubble__link">View on Celo ↗</span></div>`,
-  photo: `<div class="imp-bubble imp-bubble--me imp-bubble--photo"><div class="imp-mini-receipt"><b>CITY FUEL STATION</b><span>29 Nov 2026</span><span>DIESEL AGO</span><b>TOTAL ₦7,850</b></div></div>`,
-  retired: `<div class="imp-bubble">Retired. Please return ₦150 change to the float.</div>`,
-};
-const OLD_ROW = `<tr><td><small class="imp-muted">27 Nov</small><b>Bisi</b> · printer ink</td><td class="imp-r">${naira(4500)}${stamp("retired", { rot: -3 })}</td></tr>`;
-const newRow = (s: "paid" | "retired", press: boolean) =>
-  `<tr${press ? " data-write" : ""}><td><small class="imp-muted">29 Nov</small><b>Tunde</b> · diesel${s === "retired" ? `<small class="imp-muted">receipt ${naira(7850)} · ₦150 back</small>` : ""}</td><td class="imp-r">${naira(8000)}${stamp(s, { rot: -4, press: s === "retired" && press })}</td></tr>`;
-const total = (n: number) => `<tr class="imp-scene__total"><td>Advanced this month</td><td class="imp-r">${naira(n)}</td></tr>`;
-
-async function playScene() {
-  const chat = $("#chat");
-  const rows = $("#sceneRows");
-  const end = () => {
-    chat.innerHTML = BUBBLE.ask + BUBBLE.paid + BUBBLE.photo + BUBBLE.retired;
-    rows.innerHTML = OLD_ROW + newRow("retired", false) + total(12500);
-  };
-  if (reduced()) return end();
-  rows.innerHTML = OLD_ROW + total(4500);
-  const add = async (html: string, ms: number) => {
-    chat.insertAdjacentHTML("beforeend", html);
-    chat.scrollTop = chat.scrollHeight;
-    await wait(ms);
-  };
-  await wait(500);
-  await add(BUBBLE.ask, 900);
-  await add(BUBBLE.checks, 1500);
-  chat.lastElementChild?.remove();
-  await add(BUBBLE.paid, 300);
-  rows.innerHTML = OLD_ROW + newRow("paid", true) + total(12500);
-  await wait(1700);
-  await add(BUBBLE.photo, 1200);
-  await add(BUBBLE.retired, 200);
-  rows.innerHTML = OLD_ROW + newRow("retired", true) + total(12500);
-}
-whenSeen($("#scene"), () => void playScene());
-
 // ------------------------------------------------------------------ how it works: one stage, four steps
 
 const STAGES = [
