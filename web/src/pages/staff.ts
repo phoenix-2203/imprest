@@ -157,10 +157,11 @@ function historyCard(me: Me) {
       .map(
         (r) => `<li><div>${r.bill ? `<b>${esc(r.purpose)}</b>` : `<b>${own(r, r.amount)}</b> <span class="imp-muted">${esc(r.purpose)}</span>`}<br>
           <span class="imp-small imp-muted">${day(r.created_at)}${r.receipt_amount != null && !r.bill ? ` · proof ${own(r, r.receipt_amount)}` : ""}${r.bill ? " · paid to the biller" : ""}</span>
-          ${r.pay_tx ? `<span class="imp-small"> · ${txA(r.pay_tx, "paid")}</span>` : ""}${r.retire_tx ? `<span class="imp-small"> · ${txA(r.retire_tx, "retired", true)}</span>` : ""}</div>
+          ${r.pay_tx ? `<span class="imp-small"> · ${txA(r.pay_tx, "paid")}</span>` : ""}${r.retire_tx ? `<span class="imp-small"> · ${txA(r.retire_tx, "retired", true)}</span>` : ""}${r.pay_tx ? `<span class="imp-small"> · <a href="/slip/${esc(invite)}/${r.id}" target="_blank" rel="noopener">receipt</a></span>` : ""}</div>
           ${stamp(r.status)}</li>`,
       )
-      .join("")}</ul></section>`;
+      .join("")}</ul>
+    <p class="imp-small" style="margin:.6rem 0 0"><a href="/records/${esc(invite)}.csv" download>Download my payouts (CSV)</a></p></section>`;
 }
 
 function resultHtml(r: { ok: boolean; message: string; status?: string; tx?: string | null }, me: Me, kind: "ask" | "receipt") {

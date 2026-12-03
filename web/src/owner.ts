@@ -353,6 +353,7 @@ async function dashboardView(me: any) {
     <p class=muted>Open this once on your phone so the agent can ask you before large payments and tell you about every payment.</p>
     <a class=btn href="${esc(me.business.ownerLink)}" target=_blank>Connect my Telegram</a>
     <a class="btn ghost" href="/report/${esc(store.token)}/${month}" target=_blank>This month's ${v2 ? "spending" : "petty cash"} book</a>
+    <a class="btn ghost" href="/records/${esc(store.token)}.csv" download>Download all payouts (CSV)</a>
     <p class=muted style="font-size:.85rem;margin-top:.8rem">Open this dashboard on another device: <button class=ghost data-copy="${esc(`${location.origin}/owner.html#owner=${store.token}&wallet=${me.business.wallet}`)}">Copy private dashboard link</button> Keep it private: it shows your books (it can't move money; that needs your passkey).</p>
   </div>
   <div class=card>
@@ -387,7 +388,7 @@ async function dashboardView(me: any) {
         (r: any) => `<tr><td>${new Date(r.created_at * 1000).toLocaleString("en-NG", { dateStyle: "short", timeStyle: "short" })}</td><td>${esc(r.staff_name)}</td>
         <td>${esc(r.purpose)} <span class=muted>(${esc(r.category)})</span></td><td>${amt(r, r.amount)}${dollars(r)}${r.receipt_amount != null ? `<br><span class=muted>receipt ${amt(r, r.receipt_amount)}</span>` : ""}</td>
         <td><span class="pill ${esc(r.status)}">${esc(r.status.replace("_", " "))}</span></td>
-        <td>${txLink(r.pay_tx, "paid")} ${txLink(r.retire_tx, "retired", true)} ${r.receipt_path ? `<a href="/receipt/${esc(store.token)}/${r.id}" target=_blank>receipt</a>` : ""}</td></tr>`,
+        <td>${txLink(r.pay_tx, "paid")} ${txLink(r.retire_tx, "retired", true)} <a href="/slip/${esc(store.token)}/${r.id}" target=_blank>receipt</a> ${r.receipt_path ? `<a href="/receipt/${esc(store.token)}/${r.id}" target=_blank>photo</a>` : ""}</td></tr>`,
       )
       .join("") || `<tr><td colspan=6 class=muted>Nothing yet.</td></tr>`}
     </tbody></table>

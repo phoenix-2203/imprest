@@ -13,5 +13,5 @@ export default defineConfig({
       },
     },
   },
-  server: { proxy: { "/api": "http://localhost:8787", "/report": "http://localhost:8787", "/receipt": "http://localhost:8787", "/config.json": "http://localhost:8787" } },
+  server: { proxy: { "/api": "http://localhost:8787", "/report": "http://localhost:8787", "/receipt": "http://localhost:8787", "/slip": "http://localhost:8787", "/records": "http://localhost:8787", "/config.json": "http://localhost:8787" } },
 });
