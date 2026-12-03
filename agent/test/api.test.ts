@@ -77,3 +77,18 @@ test("owner decides from the web, only for their own store; revokes land on the 
   const proof = (await (await a.request("/api/proof")).json()) as any;
   assert.equal(proof.transactions[0].kind, "revoke");
 });
+
+test("a v1 store not yet switched on can move to v2 team rules; a live one can't", async () => {
+  const a = app();
+  const biz = (await (await a.request("/api/businesses", json({ name: "Old Store", wallet: WALLET }))).json()) as any;
+  const patch = (body: unknown) => a.request("/api/me", { ...json(body, biz.ownerToken), method: "PATCH" });
+  assert.equal((await patch({ upgrade: true })).status, 200);
+  const me = (await (await a.request("/api/me", { headers: { "x-owner-token": biz.ownerToken } })).json()) as any;
+  assert.equal(me.business.version, 2);
+  assert.equal(me.business.approvalOver, 50);
+
+  const b2 = (await (await a.request("/api/businesses", json({ name: "Live Store", wallet: "0x00000000000000000000000000000000000000b2" }))).json()) as any;
+  await a.request("/api/me/session", json({ session: { walletAddress: "0x00000000000000000000000000000000000000b2", publicKey: KEY.publicKey } }, b2.ownerToken));
+  const live = await a.request("/api/me", { ...json({ upgrade: true }, b2.ownerToken), method: "PATCH" });
+  assert.equal(live.status, 409);
+});

@@ -121,7 +121,18 @@ export function makeApi(d: ApiDeps): Hono {
   app.patch("/api/me", async (c) => {
     const b = owner(c);
     if (!b) return c.json({ error: "unknown owner" }, 401);
-    const body = await c.req.json<{ approvalOver?: number }>();
+    const body = await c.req.json<{ approvalOver?: number; upgrade?: boolean }>();
+    // Move a v1 (naira petty cash) store to v2 team rules before the agent is switched on, so its
+    // wallet and CELO are kept. Its v1 contract is left alone; members are added again on the team contract.
+    if (body.upgrade) {
+      if (b.version === 2) return c.json({ ok: true });
+      if (b.session_json) return c.json({ error: "Revoke the agent first, then switch rules." }, 409);
+      const open = db.prepare("SELECT COUNT(*) AS n FROM requests WHERE business_id = ? AND status IN ('paid','pending_approval','review')").get(b.id) as { n: number };
+      if (open.n > 0) return c.json({ error: "Close the open advances first, then switch rules." }, 409);
+      db.prepare("UPDATE businesses SET version = 2, policy = NULL, approval_over = 50 WHERE id = ?").run(b.id);
+      db.prepare("UPDATE staff SET active = 0 WHERE business_id = ?").run(b.id);
+      return c.json({ ok: true });
+    }
     if (typeof body.approvalOver === "number" && body.approvalOver >= 0) db.prepare("UPDATE businesses SET approval_over = ? WHERE id = ?").run(body.approvalOver, b.id);
     return c.json({ ok: true });
   });
