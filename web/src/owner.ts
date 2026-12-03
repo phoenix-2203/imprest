@@ -13,15 +13,29 @@ const store = {
   set wallet(v: string) { localStorage.setItem("imprest.wallet", v); },
 };
 let cfg: { factory: Address; teamFactory: Address; bot: string; bills?: boolean };
+/** Everything a team member can be paid in: the team contract pays these out of the wallet. */
+const TEAM_TOKENS: Address[] = [
+  TOKENS.USDT,
+  TOKENS.cNGN,
+  "0x18Bc5bcC660cf2B9cE3cd51a404aFe1a0cBD3C22", // IDRX
+  "0xD76f5Faf6888e24D9F04Bf92a0c8B921FE4390e0", // wBRL
+  "0x0DC4F92879B7670e5f4e4e6e3c801D229129D90D", // wARS
+  "0x337E7456B420bD3481e7FA61fA9850343d610d34", // wMXN
+  "0x8a1D45e102e886510e891d2Ec656a708991e2D76", // wCOP
+];
 let admin: { wallet: { address: Address }; signer: Signer } | null = null;
 
 /** Same scope as agent/src/permissions.ts: convert USD₮ and pay through the policy. Nothing else. */
 function agentPermissions(policy: Address, usdtPerDay: number, team = false) {
-  // v2: the team contract does the swap itself, so the agent only calls advance and retire.
+  // v2 (same as agent/src/permissions.ts teamPermissions): the float swaps on Textile, and the team
+  // contract measures the cost between mark and advance.
   if (team)
     return {
       calls: [
-        { to: policy, signature: "advance(bytes32,address,address,uint128,uint128,bytes,bytes32)" },
+        { to: TOKENS.USDT, signature: "approve(address,uint256)" },
+        { to: TEXTILE_REACTOR },
+        { to: policy, signature: "mark(address)" },
+        { to: policy, signature: "advance(bytes32,address,address,uint128,uint128,bytes32)" },
         { to: policy, signature: "retire(bytes32,uint128,bytes32)" },
       ],
       spend: [{ token: TOKENS.USDT, limit: units(usdtPerDay), period: "day" as const }],
@@ -176,9 +190,13 @@ async function fundAndActivateView(me: any) {
       : pub.readContract({ address: cfg.factory, abi: factoryAbi, functionName: "policyOf", args: [me.business.wallet] });
   const policy = me.business.policy ?? (await lookup());
   const cur = v2 ? "$" : "₦";
+  // A team still on an older team contract (from before swaps moved into the wallet) moves to the current one.
+  const latest = v2 && cfg.teamFactory ? await pub.readContract({ address: cfg.teamFactory, abi: teamFactoryAbi, functionName: "teamOf", args: [me.business.wallet] }) : null;
   const hasPolicy = !/^0x0+$/.test(policy);
+  const outdated = v2 && hasPolicy && latest != null && getAddress(latest) !== getAddress(policy as Address);
   app.innerHTML = `
   <h1>${esc(me.business.name)}</h1>
+  ${outdated ? `<div class="imp-note imp-note--warn" style="margin-bottom:1rem">There's a newer team contract: payouts in other currencies need it. Your wallet, CELO and USD₮ stay as they are; you'll add your members again. <button class=ghost id=upgrade>Move to the new team contract</button></div>` : ""}
   ${v2 ? "" : `<div class="imp-note imp-note--warn" style="margin-bottom:1rem">This store was set up on the old naira rules. Switch it to team rules: limits in dollars, each member paid in their own currency. Your wallet and its CELO stay as they are. <button class=ghost id=upgrade>Switch to team rules</button></div>`}
   <div class=card>
     <ol class=steps>
@@ -217,12 +235,15 @@ async function fundAndActivateView(me: any) {
     }
     // The policy, not the agent, pulls cNGN for payouts, within its own caps. Checked every time,
     // so a retry after a half-finished setup still approves.
-    // v2 pulls USD₮ (and swaps it); v1 pulls cNGN.
-    const payToken = v2 ? TOKENS.USDT : TOKENS.cNGN;
-    const allowance = await pub.readContract({ address: payToken, abi: erc20, functionName: "allowance", args: [me.business.wallet, p] });
-    if (allowance < 2n ** 200n) {
-      await exec([{ to: payToken, data: encodeFunctionData({ abi: erc20, functionName: "approve", args: [p, 2n ** 255n] }) }]);
+    // The rules contract pays members out of the wallet: v2 in USD₮ or any team currency (one passkey
+    // approval for all of them), v1 in cNGN.
+    const payTokens = v2 ? TEAM_TOKENS : [TOKENS.cNGN];
+    const missing: Address[] = [];
+    for (const t of payTokens) {
+      const allowance = await pub.readContract({ address: t, abi: erc20, functionName: "allowance", args: [me.business.wallet, p] });
+      if (allowance < 2n ** 200n) missing.push(t);
     }
+    if (missing.length) await exec(missing.map((t) => ({ to: t, data: encodeFunctionData({ abi: erc20, functionName: "approve", args: [p, 2n ** 255n] }) })));
     const a = await unlock();
     const grant = (key: { address: Address; publicKey: `0x${string}` }) => client.grantSession({
       wallet: a.wallet,
@@ -254,6 +275,7 @@ async function dashboardView(me: any) {
   const [usdt, cngn] = await Promise.all([TOKENS.USDT, TOKENS.cNGN].map((t) => pub.readContract({ address: t, abi: erc20, functionName: "balanceOf", args: [me.business.wallet] })));
   const celoBal = await pub.getBalance({ address: me.business.wallet });
   const v2 = me.business.version === 2;
+  const latestTeam = v2 && cfg.teamFactory ? await pub.readContract({ address: cfg.teamFactory, abi: teamFactoryAbi, functionName: "teamOf", args: [me.business.wallet] }).catch(() => null) : null;
   const floatCap = fromUnits(
     v2
       ? await pub.readContract({ address: me.business.policy, abi: teamAbi, functionName: "teamDailyCap" })
@@ -281,6 +303,7 @@ async function dashboardView(me: any) {
   app.innerHTML = `
   <div class="imp-ow-head"><div><p class="imp-eyebrow" style="margin:0">Owner</p><h1>${esc(me.business.name)}</h1></div>
     <span class="imp-stamp imp-stamp--${me.business.live ? "on" : "off"}">${me.business.live ? `Agent on${daysLeft != null ? ` · ${Math.max(0, daysLeft)} days left` : ""}` : "Agent off"}</span></div>
+  ${v2 && latestTeam != null && getAddress(latestTeam) !== getAddress(me.business.policy) ? `<p class="imp-note imp-note--warn">There's a newer team contract: payouts in other currencies need it. Press <b>Revoke the agent now</b> below, then <b>Move to the new team contract</b>. Your wallet and USD₮ stay as they are.</p>` : ""}
   ${daysLeft != null && daysLeft <= 3 ? `<p class="imp-note imp-note--warn">The agent's key ${daysLeft <= 0 ? "has expired" : `expires in ${daysLeft} day${daysLeft === 1 ? "" : "s"}`}. Revoke it and switch the agent on again to keep payouts running.</p>` : ""}
   <div class="imp-ow-top">
     <div class="imp-floatcard imp-ow-float">
