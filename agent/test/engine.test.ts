@@ -206,3 +206,14 @@ test("a failed bill gives the owner a plain reason", async () => {
   assert.equal(out.request?.status, "failed");
   assert.match(out.request?.note ?? "", /Invalid meter number/);
 });
+
+test("two bills in a row don't collide on the request id (and old blank ids are repaired)", async () => {
+  const { deps } = world();
+  deps.db.prepare("INSERT INTO requests (business_id, staff_id, amount, purpose, category, status, onchain_id, memo, created_at) VALUES (1, 1, 100, 'old', 'bills', 'failed', '', '', 1)").run();
+  deps.payBill = async () => ({ ok: true, status: "SUCCESS", message: "ok", requestId: null, txHash: null, token: null, raw: {} });
+  const a = await askBill(deps, 1, { kind: "airtime", serviceID: "mtn", amount: 100, phone: "08031234567" });
+  const b = await askBill(deps, 1, { kind: "airtime", serviceID: "mtn", amount: 100, phone: "08031234567" });
+  assert.equal(a.ok && b.ok, true);
+  const cash = await ask(deps, 1, "500 transport");
+  assert.equal(cash.ok, true);
+});

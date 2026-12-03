@@ -124,6 +124,8 @@ export function openDb(dataDir: string, file = "imprest.db"): DatabaseSync {
       db.exec(`ALTER TABLE requests ADD COLUMN ${col}`);
     } catch {}
   }
+  // Rows written before onchain_id got a throwaway value held '' and blocked the next request.
+  db.exec("UPDATE requests SET onchain_id = 'legacy:' || id WHERE onchain_id = ''");
   try {
     db.exec("ALTER TABLE txlog ADD COLUMN verified INTEGER"); // 1 = confirmed via a paid x402 RPC call on buy
   } catch {}

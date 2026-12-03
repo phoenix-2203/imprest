@@ -32,6 +32,9 @@ export type Outcome = { ok: boolean; message: string; request?: PettyRequest };
 
 const getBusiness = (d: Deps, id: number) => d.db.prepare("SELECT * FROM businesses WHERE id = ?").get(id) as Business;
 const getStaff = (d: Deps, id: number) => d.db.prepare("SELECT * FROM staff WHERE id = ?").get(id) as Staff;
+/** onchain_id is UNIQUE: rows get a throwaway id until the real one is known (bills keep theirs). */
+const tempId = () => `pending:${Date.now()}:${Math.random().toString(36).slice(2)}`;
+
 export const getRequest = (d: Deps, id: number) => d.db.prepare("SELECT * FROM requests WHERE id = ?").get(id) as PettyRequest | undefined;
 
 function logTx(d: Deps, hash: Hex, businessId: number, kind: string, detail: string, counterparty: string | null) {
@@ -72,9 +75,9 @@ export async function ask(d: Deps, staffId: number, text: string, category?: Cat
   const status = verdict.needsOwner ? "pending_approval" : "approved";
   const info = d.db
     .prepare(
-      "INSERT INTO requests (business_id, staff_id, amount, purpose, category, status, onchain_id, memo, created_at) VALUES (?, ?, ?, ?, ?, ?, '', '', ?)",
+      "INSERT INTO requests (business_id, staff_id, amount, purpose, category, status, onchain_id, memo, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, '', ?)",
     )
-    .run(b.id, s.id, parsed.amount, parsed.purpose, parsed.category, status, created);
+    .run(b.id, s.id, parsed.amount, parsed.purpose, parsed.category, status, tempId(), created);
   const id = Number(info.lastInsertRowid);
   d.db
     .prepare("UPDATE requests SET onchain_id = ?, memo = ? WHERE id = ?")
@@ -188,8 +191,8 @@ export async function askBill(d: Deps, staffId: number, bill: Bill): Promise<Out
   const purpose = describeBill(bill);
   const status = verdict.needsOwner ? "pending_approval" : "approved";
   const info = d.db
-    .prepare("INSERT INTO requests (business_id, staff_id, amount, purpose, category, status, onchain_id, memo, bill_json, created_at) VALUES (?, ?, ?, ?, 'bills', ?, '', '', ?, ?)")
-    .run(b.id, s.id, bill.amount, purpose, status, JSON.stringify(bill), now());
+    .prepare("INSERT INTO requests (business_id, staff_id, amount, purpose, category, status, onchain_id, memo, bill_json, created_at) VALUES (?, ?, ?, ?, 'bills', ?, ?, '', ?, ?)")
+    .run(b.id, s.id, bill.amount, purpose, status, tempId(), JSON.stringify(bill), now());
   const id = Number(info.lastInsertRowid);
   if (verdict.needsOwner) return { ok: true, message: `${purpose} is above ₦${fmt(b.approval_over)}, so I've asked the owner.`, request: getRequest(d, id) };
   return payBill(d, id);
