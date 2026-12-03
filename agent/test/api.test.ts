@@ -103,3 +103,16 @@ test("a fresh agent key only while the agent is off", async () => {
   await a.request("/api/me/session", json({ session: { walletAddress: WALLET, publicKey: KEY.publicKey } }, biz.ownerToken));
   assert.equal((await a.request("/api/me/new-key", json({}, biz.ownerToken))).status, 409);
 });
+
+test("members see an indicative rate for their currency", async () => {
+  const db = openDb("/tmp", ":memory:");
+  const engine = { db, quoteFor: async () => ({ takerPays: 18_400_000n }) } as unknown as Deps;
+  const a = makeApi({ engine, botUsername: "ImprestBot", dataDir: "/tmp", sessionKey: () => KEY, policyOf: async () => POLICY, teamOf: async () => POLICY });
+  const biz = (await (await a.request("/api/businesses", json({ name: "Team", wallet: WALLET }))).json()) as any;
+  await a.request("/api/me/session", json({ session: { walletAddress: WALLET, publicKey: KEY.publicKey } }, biz.ownerToken));
+  const st = (await (await a.request("/api/me/staff", json({ name: "Ana", wallet: "0x00000000000000000000000000000000000000a1", perRequest: 20, daily: 50, currency: "wBRL" }, biz.ownerToken))).json()) as any;
+  const invite = st.webLink.split("#")[1];
+  const r = (await (await a.request(`/api/staff/${invite}/rate`)).json()) as any;
+  assert.equal(r.currency, "wBRL");
+  assert.ok(Math.abs(r.perUsd - 100 / 18.4) < 1e-9);
+});

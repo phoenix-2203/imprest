@@ -2,7 +2,7 @@ import { Hono, type Context } from "hono";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { getAddress, isAddress, type Address } from "viem";
-import { ask, submitReceipt, decide, decideReceipt, getRequest, type Deps, type Outcome } from "./engine.js";
+import { ask, indicativeRate, submitReceipt, decide, decideReceipt, getRequest, type Deps, type Outcome } from "./engine.js";
 import { keccak256 } from "viem";
 import { buildBook, bookCsv, bookHtml } from "./report.js";
 import { token, now, type Business, type Staff } from "./db.js";
@@ -10,7 +10,7 @@ import { fromUnits } from "./chain.js";
 import { changeOwed, recordReturnTx } from "./onchain.js";
 import { fiddle, type FiddleCase } from "./demo.js";
 import { config } from "./config.js";
-import { CURRENCIES } from "./currencies.js";
+import { CURRENCIES, currency, memberCur } from "./currencies.js";
 
 export type ApiDeps = {
   engine: Deps;
@@ -196,7 +196,7 @@ export function makeApi(d: ApiDeps): Hono {
     const s = staffByInvite(c.req.param("invite"));
     if (!s) return c.json({ error: "unknown invite" }, 404);
     const b = db.prepare("SELECT * FROM businesses WHERE id = ?").get(s.business_id) as Business;
-    const open = db.prepare("SELECT id, amount, purpose, paid_at, pay_tx FROM requests WHERE staff_id = ? AND status = 'paid'").all(s.id);
+    const open = db.prepare("SELECT id, amount, currency, purpose, paid_at, pay_tx FROM requests WHERE staff_id = ? AND status = 'paid'").all(s.id);
     let left: number | null = null;
     if (b.policy) {
       const l = await d.engine.readLimits(b.policy as Address, s.wallet as Address).catch(() => null);
@@ -205,11 +205,22 @@ export function makeApi(d: ApiDeps): Hono {
     return c.json({
       name: s.name, business: b.name, perRequest: s.per_request, daily: s.daily, leftToday: left, open,
       changeOwed: changeOwed(db, s.id), storeWallet: b.wallet, staffWallet: s.wallet,
-      version: b.version ?? 1, currency: b.version === 2 ? (s.currency ?? "USDT") : "cNGN",
+      version: b.version ?? 1, currency: memberCur(b, s),
+      token: { address: currency(memberCur(b, s)).address, decimals: currency(memberCur(b, s)).decimals },
       history: db
-        .prepare("SELECT id, amount, purpose, category, status, receipt_amount, pay_tx, retire_tx, created_at, paid_at, retired_at, bill_json IS NOT NULL AS bill FROM requests WHERE staff_id = ? ORDER BY created_at DESC LIMIT 20")
+        .prepare("SELECT id, amount, currency, usd_cost, purpose, category, status, receipt_amount, pay_tx, retire_tx, created_at, paid_at, retired_at, bill_json IS NOT NULL AS bill FROM requests WHERE staff_id = ? ORDER BY created_at DESC LIMIT 20")
         .all(s.id),
     });
+  });
+
+  // An indicative rate for the member's currency, so they can ask in their own money without doing the maths.
+  app.get("/api/staff/:invite/rate", async (c) => {
+    const s = staffByInvite(c.req.param("invite"));
+    if (!s) return c.json({ error: "unknown invite" }, 404);
+    const b = db.prepare("SELECT * FROM businesses WHERE id = ?").get(s.business_id) as Business;
+    const cur = memberCur(b, s);
+    if (b.version !== 2 || !b.policy) return c.json({ currency: cur, perUsd: null });
+    return c.json({ currency: cur, perUsd: await indicativeRate(d.engine, b.policy as Address, cur) });
   });
 
   app.post("/api/staff/:invite/ask", async (c) => {

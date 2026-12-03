@@ -6,7 +6,7 @@ import { conversionCalls, type Call, type FirmQuote } from "./textile.js";
 import { now, type Business, type PettyRequest, type Staff } from "./db.js";
 import { judge, referenceIn, fingerprint, type Reading } from "./receipt.js";
 import { describeBill, type Bill, type BillReceipt } from "./bills.js";
-import { currency, limitMoney, reqMoney, money, units } from "./currencies.js";
+import { PRESETS, currency, limitMoney, reqMoney, money, units } from "./currencies.js";
 import { teamAbi } from "./chain.js";
 
 /** What the engine needs from the outside world; swapped for fakes in tests. */
@@ -86,7 +86,11 @@ export async function ask(d: Deps, staffId: number, text: string, category?: Cat
     }
   }
   const verdict = v2 ? check(costUsd, limits, b.approval_over, (n) => money("USDT", n)) : check(parsed.amount, limits, b.approval_over);
-  if (!verdict.ok) return { ok: false, message: verdict.reason };
+  if (!verdict.ok) {
+    // Members ask in their own currency but limits are in dollars: show the conversion that decided it.
+    const conv = v2 && cur !== "USDT" ? ` (${money(cur, parsed.amount)} ≈ ${money("USDT", Math.round(costUsd * 100) / 100)} right now.)` : "";
+    return { ok: false, message: verdict.reason + conv };
+  }
 
   const created = now();
   const status = verdict.needsOwner ? "pending_approval" : "approved";
@@ -394,4 +398,22 @@ export async function retireWithTx(d: Deps, staffId: number, hash: Hex): Promise
   if (spent > r.amount) return { ok: false, message: `That payment is ${reqMoney(r, spent)}, more than your ${reqMoney(r, r.amount)} advance.` };
   d.db.prepare("UPDATE requests SET receipt_ref = ?, receipt_reading = ? WHERE id = ?").run(ref, JSON.stringify({ amount: spent, kind: "onchain", payee: mine[0].to, date: new Date(time * 1000).toISOString().slice(0, 10) }), r.id);
   return retire(d, staffId, new TextEncoder().encode(ref), spent, "", r.id);
+}
+
+/** How many units of `cur` one USD₮ buys right now, from a Textile quote; cached two minutes per currency. */
+const rateCache = new Map<string, { perUsd: number; at: number }>();
+export async function indicativeRate(d: Deps, team: Address, cur: string): Promise<number | null> {
+  if (cur === "USDT") return 1;
+  const hit = rateCache.get(cur);
+  if (hit && Date.now() - hit.at < 120_000) return hit.perUsd;
+  if (!d.quoteFor) return null;
+  const probe = (PRESETS[cur] ?? [100])[2] ?? 100;
+  try {
+    const q = await d.quoteFor(team, currency(cur).address, units(cur, probe));
+    const perUsd = probe / fromUnits(q.takerPays);
+    rateCache.set(cur, { perUsd, at: Date.now() });
+    return perUsd;
+  } catch {
+    return null;
+  }
 }
