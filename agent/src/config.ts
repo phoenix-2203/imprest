@@ -13,7 +13,7 @@ function req(name: string): string {
 }
 
 function opt(name: string, fallback = ""): string {
-  return process.env[name] ?? fallback;
+  return process.env[name] || fallback; // empty in .env means "use the default"
 }
 
 /** Everything the agent reads from the environment, read once. Secrets never leave this process. */

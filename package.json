@@ -1,7 +1,7 @@
 {
   "name": "imprest",
   "private": true,
-  "description": "Petty cash for small businesses: staff ask on Telegram, an agent pays them in cNGN from a dollar float, every naira retired against a receipt, all onchain on Celo.",
+  "description": "Team money with proof of every spend: one USD₮ float, each member paid in their own stablecoin via Textile FX, limits enforced by a contract, every advance closed against proof, on Celo.",
   "license": "MIT",
   "workspaces": [
     "contracts",
