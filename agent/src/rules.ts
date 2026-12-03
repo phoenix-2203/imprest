@@ -5,11 +5,11 @@ export type Category = (typeof CATEGORIES)[number];
 
 const KEYWORDS: Record<Exclude<Category, "other">, string[]> = {
   fuel: ["diesel", "petrol", "fuel", "gas", "pms", "ago", "generator", "gen"],
-  transport: ["transport", "bus", "uber", "bolt", "okada", "keke", "taxi", "fare", "delivery", "dispatch"],
-  supplies: ["paper", "printer", "ink", "toner", "stationery", "supplies", "bags", "nylon", "pen", "biro"],
-  repairs: ["repair", "fix", "plumber", "electrician", "mechanic", "service", "spare"],
-  food: ["food", "lunch", "water", "drinks", "snacks", "refreshment"],
-  utilities: ["nepa", "light", "electricity", "token", "data", "airtime", "recharge", "internet"],
+  transport: ["transport", "bus", "uber", "bolt", "okada", "keke", "taxi", "fare", "delivery", "dispatch", "flight", "train", "travel", "ticket", "parking"],
+  supplies: ["paper", "printer", "ink", "toner", "stationery", "supplies", "bags", "nylon", "pen", "biro", "headphones", "keyboard", "mouse", "monitor", "laptop", "equipment", "gear", "assets", "swag", "merch", "banner"],
+  repairs: ["repair", "fix", "plumber", "electrician", "mechanic", "service", "spare", "design", "designer", "freelancer", "venue", "booth"],
+  food: ["food", "lunch", "dinner", "breakfast", "coffee", "water", "drinks", "snacks", "refreshment", "meal", "pizza"],
+  utilities: ["nepa", "light", "electricity", "token", "data", "airtime", "recharge", "internet", "domain", "hosting", "server", "subscription", "software", "saas", "license", "api", "cloud", "vps", "gpu"],
 };
 
 export type ParsedRequest = { amount: number; purpose: string; category: Category };

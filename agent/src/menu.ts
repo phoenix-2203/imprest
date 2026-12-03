@@ -1,7 +1,8 @@
 import { InlineKeyboard, type Bot, type Context } from "grammy";
 import { ask, askBill, type Deps, type Outcome } from "./engine.js";
 import { describeBill, parseBill, type Bill } from "./bills.js";
-import { CATEGORIES, fmt, type Category } from "./rules.js";
+import { CATEGORIES, type Category } from "./rules.js";
+import { PRESETS as CASH, currency, memberCur, money } from "./currencies.js";
 import type { PettyRequest, Staff } from "./db.js";
 
 /**
@@ -21,9 +22,9 @@ const DISCOS: [string, string][] = [
   ["Jos", "jos-electric"], ["Kaduna", "kaduna-electric"], ["Aba", "aba-electric"], ["Yola", "yola-electric"],
 ];
 const CAT_LABEL: Record<Category, string> = {
-  fuel: "⛽ Fuel", transport: "🚕 Transport", supplies: "📦 Supplies", repairs: "🔧 Repairs", food: "🍱 Food", utilities: "💡 Utilities", other: "📝 Other",
+  fuel: "⛽ Fuel", transport: "🚕 Travel", supplies: "📦 Supplies & gear", repairs: "🔧 Services", food: "🍱 Meals", utilities: "💻 Software & internet", other: "📝 Other",
 };
-const PRESETS = { cash: [2000, 5000, 10000, 20000], airtime: [100, 200, 500, 1000], electricity: [1000, 2000, 5000, 10000] };
+const PRESETS = { airtime: [100, 200, 500, 1000], electricity: [1000, 2000, 5000, 10000] };
 const TTL = 15 * 60_000;
 
 const grid = (kb: InlineKeyboard, items: [string, string][], perRow: number) => {
@@ -35,17 +36,19 @@ const grid = (kb: InlineKeyboard, items: [string, string][], perRow: number) => 
   return kb;
 };
 const cancelRow = (kb: InlineKeyboard) => kb.text("✖ Cancel", "f:x");
-const amountKb = (flow: keyof typeof PRESETS) => cancelRow(grid(new InlineKeyboard(), PRESETS[flow].map((n) => [`₦${fmt(n)}`, `f:a:${n}`]), 2));
+/** Quick amounts: cash in the member's own currency; bills (Nigeria only) in naira. */
+const amountKb = (flow: "cash" | keyof typeof PRESETS, cur = "cNGN") =>
+  cancelRow(grid(new InlineKeyboard(), (flow === "cash" ? CASH[cur] ?? CASH.USDT : PRESETS[flow]).map((n) => [money(flow === "cash" ? cur : "cNGN", n), `f:a:${n}`]), 2));
 const amountIn = (t: string) => {
-  const m = t.replace(/[₦,\s]/g, "").match(/^(\d+(?:\.\d+)?)(k)?$/i);
+  const m = t.replace(/[^\d.k]/gi, "").match(/^(\d+(?:\.\d+)?)(k)?$/i);
   return m ? Math.round(Number(m[1]) * (m[2] ? 1000 : 1) * 100) / 100 : null;
 };
 
-export function staffMenu(owed: number, returnUrl?: string, bills = false) {
-  const kb = new InlineKeyboard().text("💵 Ask for cash", "m:cash").text("🧾 Send a receipt", "m:rcpt").row();
+export function staffMenu(owed: number, returnUrl?: string, bills = false, cur = "cNGN") {
+  const kb = new InlineKeyboard().text("💵 Ask for money", "m:cash").text("🧾 Prove a spend", "m:rcpt").row();
   if (bills) kb.text("📱 Buy airtime", "m:air").text("💡 Pay for light", "m:elec").row();
   kb.text("📊 My limits", "m:lim");
-  if (owed > 0 && returnUrl) kb.url(`↩️ Return ₦${fmt(owed)}`, returnUrl);
+  if (owed > 0 && returnUrl) kb.url(`↩️ Return ${money(cur, owed)}`, returnUrl);
   return kb;
 }
 
@@ -76,13 +79,22 @@ export function installMenu(
     return ctx.reply(text, { reply_markup: kb });
   }
 
+  /** The member's payout currency (naira on v1 stores). */
+  const curOf = (ctx: Context) => {
+    const s = h.staffOf(ctx);
+    if (!s) return "cNGN";
+    const b = deps.db.prepare("SELECT version FROM businesses WHERE id = ?").get(s.business_id) as { version?: number };
+    return memberCur(b, s);
+  };
+
   async function step(ctx: Context, d: Draft) {
     set(ctx, d);
     if (d.flow === "cash") {
-      if (d.step === "amount") return show(ctx, "💵 How much do you need? Tap one or type the amount.", amountKb("cash"));
-      if (d.step === "category") return show(ctx, `₦${fmt(d.amount!)}. What's it for?`, cancelRow(grid(new InlineKeyboard(), CATEGORIES.map((c) => [CAT_LABEL[c], `f:c:${c}`]), 2)));
-      if (d.step === "note") return show(ctx, `${CAT_LABEL[d.category!]}: add a short note, e.g. "diesel for generator".`, cancelRow(new InlineKeyboard().text("Skip", "f:skip")));
-      return show(ctx, `Please confirm:\n\n💵 ₦${fmt(d.amount!)}\n${CAT_LABEL[d.category!]}${d.note ? `: ${d.note}` : ""}\n\nI'll send it to your wallet in cNGN.`, confirmKb());
+      const cur = curOf(ctx);
+      if (d.step === "amount") return show(ctx, `💵 How much do you need, in ${currency(cur).name}? Tap one or type the amount.`, amountKb("cash", cur));
+      if (d.step === "category") return show(ctx, `${money(cur, d.amount!)}. What's it for?`, cancelRow(grid(new InlineKeyboard(), CATEGORIES.map((c) => [CAT_LABEL[c], `f:c:${c}`]), 2)));
+      if (d.step === "note") return show(ctx, `${CAT_LABEL[d.category!]}: add a short note, e.g. "team lunch".`, cancelRow(new InlineKeyboard().text("Skip", "f:skip")));
+      return show(ctx, `Please confirm:\n\n💵 ${money(cur, d.amount!)}\n${CAT_LABEL[d.category!]}${d.note ? `: ${d.note}` : ""}\n\nI'll send it to your wallet in ${currency(cur).name}.`, confirmKb());
     }
     if (d.flow === "airtime") {
       if (d.step === "network") return show(ctx, "📱 Which network?", cancelRow(grid(new InlineKeyboard(), NETWORKS.map(([l, v]) => [l, `f:n:${v}`]), 2)));
@@ -95,7 +107,7 @@ export function installMenu(
       if (d.step === "amount") return show(ctx, "How much? Tap one or type the amount.", amountKb("electricity"));
     }
     const bill = billOf(d)!;
-    return show(ctx, `Please confirm:\n\n${d.flow === "airtime" ? "📱" : "💡"} ${describeBill(bill)}\n\nPaid straight from the petty cash float. No receipt needed.`, confirmKb());
+    return show(ctx, `Please confirm:\n\n${d.flow === "airtime" ? "📱" : "💡"} ${describeBill(bill)}\n\nPaid straight from the team float. No receipt needed.`, confirmKb());
   }
   const confirmKb = () => new InlineKeyboard().text("✅ Confirm", "f:ok").text("✏️ Change amount", "f:amt").row().text("✖ Cancel", "f:x");
   const billOf = (d: Draft): Bill | null =>
@@ -105,7 +117,7 @@ export function installMenu(
 
   bot.command("menu", async (ctx) => {
     const s = h.staffOf(ctx);
-    if (!s) return ctx.reply("You're not on a petty cash list yet. Ask your employer for your invite link.");
+    if (!s) return ctx.reply("You're not on a team yet. Ask the owner for your invite link.");
     clear(ctx);
     return ctx.reply("What do you need?", { reply_markup: h.menuFor(s) });
   });
@@ -120,7 +132,7 @@ export function installMenu(
     if (m === "air") return step(ctx, { flow: "airtime", step: "network" });
     if (m === "elec") return step(ctx, { flow: "electricity", step: "disco" });
     clear(ctx);
-    if (m === "rcpt") return show(ctx, "🧾 Send the photo of the receipt now (add the amount as a caption if you like).\nPaid the vendor in cNGN? Paste the transaction hash instead.");
+    if (m === "rcpt") return show(ctx, `🧾 Paid the vendor from your wallet? Paste that payment's transaction hash.\nOr send a photo of the receipt (add the amount as a caption if you like).`);
     if (m === "lim") return show(ctx, await h.limitsText(s), new InlineKeyboard().text("↩️ Menu", "m:menu"));
     return show(ctx, "What do you need?", h.menuFor(s));
   });

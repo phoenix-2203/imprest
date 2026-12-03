@@ -4,7 +4,7 @@ import path from "node:path";
 import type { Address } from "viem";
 import { config } from "./config.js";
 import { erc20Abi, fromUnits, publicClient, TOKENS } from "./chain.js";
-import { ask, decide, submitReceipt, decideReceipt, getRequest, retireWithTx, type Deps, type Outcome } from "./engine.js";
+import { ask, indicativeRate, decide, submitReceipt, decideReceipt, getRequest, retireWithTx, type Deps, type Outcome } from "./engine.js";
 import { changeOwed, scanChangeReturns } from "./onchain.js";
 import { InputFile } from "grammy";
 import { fmt } from "./rules.js";
@@ -135,11 +135,15 @@ export function makeBot(deps: Deps): Bot & { hooks: BotHooks } {
     const b = business(s.business_id);
     const l = await deps.readLimits(b.policy as Address, s.wallet as Address);
     const m = (n: number) => limitMoney(b, n);
-    const paidIn = b.version === 2 ? ` You're paid in ${currency(s.currency ?? "USDT").name}.` : "";
+    const cur = memberCur(b, s);
+    const rate = b.version === 2 && cur !== "USDT" ? await indicativeRate(deps, b.policy as Address, cur) : null;
+    const paidIn = b.version === 2
+      ? ` You're paid in ${currency(cur).name}${rate ? `: about ${money(cur, Math.round(rate * 100) / 100)} per $1, so up to about ${money(cur, Math.floor(fromUnits(l.perRequestUnits) * rate))} per request. Ask in ${currency(cur).name}` : ""}.`
+      : "";
     return `📊 Today you can still draw ${m(fromUnits(l.dailyLeft))} (up to ${m(fromUnits(l.perRequestUnits))} at a time). Open advances: ${l.openAdvances} of ${l.maxOpen}.${paidIn}`;
   }
   const returnUrl = (s: Staff) => (config.publicUrl.startsWith("https://") ? `${config.publicUrl}/staff.html#${s.invite_token}&return=1` : undefined);
-  const menuFor = (s: Staff) => staffMenu(changeOwed(db, s.id), returnUrl(s), config.bills);
+  const menuFor = (s: Staff) => staffMenu(changeOwed(db, s.id), returnUrl(s), config.bills, memberCur(business(s.business_id), s));
   const handleText = installMenu(bot, deps, { staffOf, menuFor, limitsText, after: (r, out) => afterOutcome(r, out), txLink: tx, bills: config.bills });
 
   bot.command("limits", async (ctx) => {
