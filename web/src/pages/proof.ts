@@ -112,7 +112,7 @@ function checkTags() {
 $("#explain").innerHTML = Object.values(KIND)
   .map((k) => `<div><dt>${k.label}</dt><dd>${k.proves}</dd></div>`)
   .join("") + `<div><dt>✓ x402</dt><dd>After each payout and retirement the agent paid $0.01 (USD₮) over x402 to Chainstack on buy to confirm the transaction independently.</dd></div><div><dt>tag ✓</dt><dd>Your browser fetched the transaction from a public Celo node and found the attribution code <code>imprest</code> in its input (ERC-8021).</dd></div>`;
-$("#contracts").innerHTML = `Team factory ${addrA("0x6f99f61b3e7cad7e4bff2eb4e97ba0417cf9eefd")} · v1 factory ${addrA("0x7e8DEA3FF18Cb2c267Fca6f0814DC2c55F1A25FC")} · Textile reactor ${addrA("0xa9AA0a64769cBed4d3B1Ceb4Df01CdE915C235b3")} · cNGN ${addrA("0xF6829D7393dAe24509eb1E52eE8e572e2E271a4f")} · USD₮ ${addrA("0x48065fbBE25f71C9282ddf5e1cD6D6A887483D5e")}`;
+$("#contracts").innerHTML = `Team factory ${addrA("0xa369d07abcbe52f7f4a0749f16ce6c68d16c43ea")} · v1 factory ${addrA("0x7e8DEA3FF18Cb2c267Fca6f0814DC2c55F1A25FC")} · Textile reactor ${addrA("0xa9AA0a64769cBed4d3B1Ceb4Df01CdE915C235b3")} · cNGN ${addrA("0xF6829D7393dAe24509eb1E52eE8e572e2E271a4f")} · USD₮ ${addrA("0x48065fbBE25f71C9282ddf5e1cD6D6A887483D5e")}`;
 
 getProof()
   .then(render)

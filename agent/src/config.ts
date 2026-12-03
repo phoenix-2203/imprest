@@ -30,7 +30,7 @@ export const config = {
   telegramToken: () => req("TELEGRAM_BOT_TOKEN"),
   factory: () => req("FACTORY_ADDRESS") as Address,
   /** v2 (any-currency teams), deployed 3 Dec 2026. New stores use it; v1 stores keep working. */
-  teamFactory: opt("TEAM_FACTORY_ADDRESS", "0x6f99f61b3e7cad7e4bff2eb4e97ba0417cf9eefd") as Address,
+  teamFactory: opt("TEAM_FACTORY_ADDRESS", "0xa369d07abcbe52f7f4a0749f16ce6c68d16c43ea") as Address,
   publicUrl: opt("PUBLIC_URL", "http://localhost:8787"),
   port: Number(opt("PORT", "8787")),
   dataDir: opt("DATA_DIR", "./data"),
