@@ -9,6 +9,7 @@ import { changeOwed, scanChangeReturns } from "./onchain.js";
 import { InputFile } from "grammy";
 import { fmt } from "./rules.js";
 import { installMenu, staffMenu } from "./menu.js";
+import { currency, money } from "./currencies.js";
 import type { Business, PettyRequest, Staff } from "./db.js";
 
 const NAIRA_PER_USD = Number(process.env.NAIRA_PER_USD ?? "1440"); // rough, for the low-float warning only
@@ -115,7 +116,7 @@ export function makeBot(deps: Deps): Bot & { hooks: BotHooks } {
       db.prepare("UPDATE staff SET tg_id = ? WHERE id = ?").run(me, s.id);
       const b = business(s.business_id);
       return ctx.reply(
-        `Hi ${s.name}, you're on ${b.name}'s petty cash: up to ₦${fmt(s.per_request)} per request, ₦${fmt(s.daily)} a day.\n\nTap what you need below. Cash goes to your wallet in cNGN${config.bills ? "; airtime and light are paid straight to the biller" : ""}. After spending it, send a photo of the receipt.\n\n/menu brings these buttons back any time.`,
+        `Hi ${s.name}, you're on ${b.name}'s ${b.version === 2 ? "team float" : "petty cash"}: up to ${b.version === 2 ? money("USDT", s.per_request) : `₦${fmt(s.per_request)}`} per request, ${b.version === 2 ? money("USDT", s.daily) : `₦${fmt(s.daily)}`} a day${b.version === 2 ? `, paid in ${currency(s.currency ?? "USDT").name}` : ""}.\n\nTap what you need below. Cash goes to your wallet in cNGN${config.bills ? "; airtime and light are paid straight to the biller" : ""}. After spending it, send a photo of the receipt.\n\n/menu brings these buttons back any time.`,
         { reply_markup: menuFor(s) },
       );
     }
@@ -125,7 +126,9 @@ export function makeBot(deps: Deps): Bot & { hooks: BotHooks } {
   async function limitsText(s: Staff) {
     const b = business(s.business_id);
     const l = await deps.readLimits(b.policy as Address, s.wallet as Address);
-    return `📊 Today you can still draw ₦${fmt(fromUnits(l.dailyLeft))} (up to ₦${fmt(fromUnits(l.perRequestUnits))} at a time). Open advances: ${l.openAdvances} of ${l.maxOpen}.`;
+    const m = (n: number) => (b.version === 2 ? money("USDT", n) : `₦${fmt(n)}`);
+    const paidIn = b.version === 2 ? ` You're paid in ${currency(s.currency ?? "USDT").name}.` : "";
+    return `📊 Today you can still draw ${m(fromUnits(l.dailyLeft))} (up to ${m(fromUnits(l.perRequestUnits))} at a time). Open advances: ${l.openAdvances} of ${l.maxOpen}.${paidIn}`;
   }
   const returnUrl = (s: Staff) => (config.publicUrl.startsWith("https://") ? `${config.publicUrl}/staff.html#${s.invite_token}&return=1` : undefined);
   const menuFor = (s: Staff) => staffMenu(changeOwed(db, s.id), returnUrl(s), config.bills);

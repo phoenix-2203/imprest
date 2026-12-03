@@ -10,6 +10,7 @@ import { fromUnits } from "./chain.js";
 import { changeOwed, recordReturnTx } from "./onchain.js";
 import { fiddle, type FiddleCase } from "./demo.js";
 import { config } from "./config.js";
+import { CURRENCIES } from "./currencies.js";
 
 export type ApiDeps = {
   engine: Deps;
@@ -19,6 +20,8 @@ export type ApiDeps = {
   sessionKey(wallet: Address): { address: Address; publicKey: string };
   /** Reads factory.policyOf(wallet) on chain. */
   policyOf(wallet: Address): Promise<Address>;
+  /** v2: reads teamFactory.teamOf(wallet) on chain. */
+  teamOf?(wallet: Address): Promise<Address>;
   /** The bot's owner decisions (they also message the staff member). Falls back to the bare engine. */
   hooks?: { decide(id: number, approve: boolean): Promise<Outcome>; receipt(id: number, accept: boolean): Promise<Outcome> };
 };
@@ -47,7 +50,9 @@ export function makeApi(d: ApiDeps): Hono {
     const existing = db.prepare("SELECT id FROM businesses WHERE wallet = ?").get(wallet);
     if (existing) return c.json({ error: "this wallet already runs a business here" }, 409);
     const ownerToken = token();
-    const info = db.prepare("INSERT INTO businesses (name, wallet, owner_token, created_at) VALUES (?, ?, ?, ?)").run(name, wallet, ownerToken, now());
+    // New teams use v2 rules (any currency, limits in USD₮) when the server knows the v2 factory.
+    const version = d.teamOf ? 2 : 1;
+    const info = db.prepare("INSERT INTO businesses (name, wallet, owner_token, created_at, version, approval_over) VALUES (?, ?, ?, ?, ?, ?)").run(name, wallet, ownerToken, now(), version, version === 2 ? 50 : 10000);
     return c.json({ id: Number(info.lastInsertRowid), ownerToken, ownerLink: tg(`o_${ownerToken}`), sessionKey: d.sessionKey(wallet) });
   });
 
@@ -61,7 +66,7 @@ export function makeApi(d: ApiDeps): Hono {
       return c.json({ error: "session is for a different wallet" }, 400);
     if (String(s.publicKey).toLowerCase() !== d.sessionKey(b.wallet as Address).publicKey.toLowerCase())
       return c.json({ error: "session was granted to a different key" }, 400);
-    const policy = await d.policyOf(b.wallet as Address);
+    const policy = b.version === 2 && d.teamOf ? await d.teamOf(b.wallet as Address) : await d.policyOf(b.wallet as Address);
     if (/^0x0+$/.test(policy)) return c.json({ error: "no policy created for this wallet yet" }, 400);
     db.prepare("UPDATE businesses SET session_json = ?, policy = ?, agent_id = COALESCE(?, agent_id) WHERE id = ?").run(
       JSON.stringify(s),
@@ -124,12 +129,12 @@ export function makeApi(d: ApiDeps): Hono {
   app.get("/api/me", (c) => {
     const b = owner(c);
     if (!b) return c.json({ error: "unknown owner" }, 401);
-    const staff = db.prepare("SELECT id, name, wallet, per_request, daily, max_open, active, tg_id IS NOT NULL AS linked, invite_token FROM staff WHERE business_id = ?").all(b.id) as any[];
+    const staff = db.prepare("SELECT id, name, wallet, per_request, daily, max_open, active, currency, tg_id IS NOT NULL AS linked, invite_token FROM staff WHERE business_id = ?").all(b.id) as any[];
     const requests = db
       .prepare("SELECT r.*, s.name AS staff_name FROM requests r JOIN staff s ON s.id = r.staff_id WHERE r.business_id = ? ORDER BY r.created_at DESC LIMIT 50")
       .all(b.id);
     return c.json({
-      business: { id: b.id, name: b.name, wallet: b.wallet, policy: b.policy, approvalOver: b.approval_over, live: !!b.session_json, keyExpiry: b.session_json ? Number(JSON.parse(b.session_json).expiry) || null : null, agentId: b.agent_id ?? null, ownerLink: tg(`o_${b.owner_token}`) },
+      business: { id: b.id, name: b.name, wallet: b.wallet, policy: b.policy, approvalOver: b.approval_over, version: b.version ?? 1, live: !!b.session_json, keyExpiry: b.session_json ? Number(JSON.parse(b.session_json).expiry) || null : null, agentId: b.agent_id ?? null, ownerLink: tg(`o_${b.owner_token}`) },
       sessionKey: d.sessionKey(b.wallet as Address),
       staff: staff.map((s) => ({ ...s, changeOwed: changeOwed(db, s.id), inviteLink: tg(`s_${s.invite_token}`), webLink: `/staff.html#${s.invite_token}`, invite_token: undefined })),
       requests,
@@ -140,16 +145,17 @@ export function makeApi(d: ApiDeps): Hono {
   app.post("/api/me/staff", async (c) => {
     const b = owner(c);
     if (!b) return c.json({ error: "unknown owner" }, 401);
-    const body = await c.req.json<{ name?: string; wallet?: string; perRequest?: number; daily?: number; maxOpen?: number }>();
+    const body = await c.req.json<{ name?: string; wallet?: string; perRequest?: number; daily?: number; maxOpen?: number; currency?: string }>();
+    const cur = body.currency && CURRENCIES[body.currency] ? body.currency : b.version === 2 ? "USDT" : "cNGN";
     const name = (body.name ?? "").trim().slice(0, 60);
     if (!name || !body.wallet || !isAddress(body.wallet)) return c.json({ error: "name and wallet are required" }, 400);
     const perRequest = Number(body.perRequest), daily = Number(body.daily), maxOpen = Math.max(1, Number(body.maxOpen ?? 1));
     if (!(perRequest > 0) || !(daily >= perRequest)) return c.json({ error: "limits must be positive and daily ≥ per request" }, 400);
     const invite = token(12);
     db.prepare(
-      `INSERT INTO staff (business_id, name, wallet, per_request, daily, max_open, invite_token) VALUES (?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT (business_id, wallet) DO UPDATE SET name = excluded.name, per_request = excluded.per_request, daily = excluded.daily, max_open = excluded.max_open, active = 1`,
-    ).run(b.id, name, getAddress(body.wallet), perRequest, daily, maxOpen, invite);
+      `INSERT INTO staff (business_id, name, wallet, per_request, daily, max_open, invite_token, currency) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (business_id, wallet) DO UPDATE SET name = excluded.name, per_request = excluded.per_request, daily = excluded.daily, max_open = excluded.max_open, currency = excluded.currency, active = 1`,
+    ).run(b.id, name, getAddress(body.wallet), perRequest, daily, maxOpen, invite, cur);
     const s = db.prepare("SELECT * FROM staff WHERE business_id = ? AND wallet = ?").get(b.id, getAddress(body.wallet)) as Staff;
     return c.json({ id: s.id, inviteLink: tg(`s_${s.invite_token}`), webLink: `/staff.html#${s.invite_token}` });
   });
@@ -176,6 +182,7 @@ export function makeApi(d: ApiDeps): Hono {
     return c.json({
       name: s.name, business: b.name, perRequest: s.per_request, daily: s.daily, leftToday: left, open,
       changeOwed: changeOwed(db, s.id), storeWallet: b.wallet, staffWallet: s.wallet,
+      version: b.version ?? 1, currency: b.version === 2 ? (s.currency ?? "USDT") : "cNGN",
       history: db
         .prepare("SELECT id, amount, purpose, category, status, receipt_amount, pay_tx, retire_tx, created_at, paid_at, retired_at, bill_json IS NOT NULL AS bill FROM requests WHERE staff_id = ? ORDER BY created_at DESC LIMIT 20")
         .all(s.id),

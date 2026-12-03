@@ -7,7 +7,7 @@ import { liveDeps } from "./live.js";
 import { makeBot } from "./bot.js";
 import { makeApi } from "./api.js";
 import { sessionPublicKey } from "./altana.js";
-import { factoryAbi, publicClient } from "./chain.js";
+import { factoryAbi, publicClient, teamFactoryAbi } from "./chain.js";
 
 const db = openDb(config.dataDir);
 const engine = liveDeps(db);
@@ -20,9 +20,10 @@ const app = makeApi({
   dataDir: config.dataDir,
   sessionKey: (wallet) => sessionPublicKey(wallet),
   hooks: bot.hooks,
+  teamOf: (wallet: Address) => publicClient.readContract({ address: config.teamFactory, abi: teamFactoryAbi, functionName: "teamOf", args: [wallet] }),
   policyOf: (wallet: Address) => publicClient.readContract({ address: config.factory(), abi: factoryAbi, functionName: "policyOf", args: [wallet] }),
 });
-app.get("/config.json", (c) => c.json({ factory: config.factory(), bot: me.username, bills: config.bills }));
+app.get("/config.json", (c) => c.json({ factory: config.factory(), teamFactory: config.teamFactory, bot: me.username, bills: config.bills }));
 app.use("/*", serveStatic({ root: "../web/dist" }));
 
 // Only reachable through the reverse proxy (Caddy), never directly from outside.
