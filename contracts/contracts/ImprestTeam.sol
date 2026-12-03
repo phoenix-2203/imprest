@@ -13,14 +13,16 @@ interface IERC20T {
 ///
 /// The float is the team's Altana smart wallet, holding USD₮. The owner (admin key) and the agent
 /// (session key) both act through it, so every call here comes from `float`; Altana lets the agent
-/// call only `advance` and `retire`.
+/// call only `mark`, `advance` and `retire` here, plus the Textile FX reactor.
 ///
-/// Each member is paid in the currency they asked for. For anything but USD₮ the contract itself
-/// pulls USD₮ from the float, runs the Textile FX firm-quote swap on the one reactor it trusts,
-/// pays the member what the swap produced (at least what was asked) and returns unused USD₮.
-/// Every limit is counted in the USD₮ the float actually spent, measured here, so the agent can't
-/// understate a payment: per request, per member per day, the whole team per day, and no new
-/// advance while a member has too many not yet closed against proof of spend.
+/// Each member is paid in the currency they asked for. For anything but USD₮ the float itself buys
+/// it on Textile FX (so the exchange sees the float's own dollars when it quotes), inside one
+/// atomic batch: `mark(token)` notes the float's balances, the swap runs, then `advance` checks the
+/// float gained at least `amount` of the token since the mark and counts the USD₮ it lost since
+/// the mark as the cost. Tokens or dollars from before the mark can't be passed off as part of
+/// this payment, so the agent can't understate it. Every limit is counted in that measured USD₮:
+/// per request, per member per day, the whole team per day, and no new advance while a member has
+/// too many not yet closed against proof of spend.
 contract ImprestTeam {
     struct Member {
         bool active;
@@ -46,7 +48,7 @@ contract ImprestTeam {
 
     address public immutable float;
     IERC20T public immutable usdt;
-    address public immutable reactor; // Textile FX reactor, the only swap target
+    address public immutable reactor; // Textile FX reactor the float swaps on (for reference)
 
     uint128 public teamDailyCap;
     uint128 public teamSpentToday;
@@ -55,6 +57,11 @@ contract ImprestTeam {
     mapping(address => Member) public members;
     mapping(bytes32 => Advance) public advances;
     mapping(address => bool) public payable_; // currencies members may be paid in (USD₮ always)
+
+    // The float's balances at `mark`, consumed by the next `advance` in the same batch.
+    address private markToken;
+    uint256 private markUsd;
+    uint256 private markOut;
 
     event MemberSet(address indexed who, uint128 perRequestCap, uint128 dailyCap, uint32 maxOpen);
     event MemberRemoved(address indexed who);
@@ -76,7 +83,9 @@ contract ImprestTeam {
     error SpentExceedsAdvance();
     error EmptyProof();
     error CurrencyNotAllowed();
-    error SwapFailed();
+    error NoMark();
+    error NothingSpent();
+    error CostOverMax(uint256 cost, uint256 maxUsd);
     error ShortSwap(uint256 got, uint256 wanted);
     error TransferFailed();
 
@@ -126,11 +135,18 @@ contract ImprestTeam {
 
     // ---------------------------------------------------------------- agent
 
+    /// @notice Notes the float's USD₮ and `token` balances right before it swaps for a payout.
+    function mark(address token) external onlyFloat {
+        if (!payable_[token]) revert CurrencyNotAllowed();
+        markToken = token;
+        markUsd = usdt.balanceOf(float);
+        markOut = IERC20T(token).balanceOf(float);
+    }
+
     /// @notice Pays an advance in the member's currency, inside every limit.
-    /// @param amount  what the member receives, in `token` units (at least this)
-    /// @param maxUsd  the most USD₮ the float may spend on it (the quote's price)
-    /// @param swap    the Textile reactor call; empty when paying in USD₮
-    function advance(bytes32 id, address to, address token, uint128 amount, uint128 maxUsd, bytes calldata swap, bytes32 memo)
+    /// @param amount  what the member receives, in `token` units
+    /// @param maxUsd  the most USD₮ the swap may have cost (the quote's price plus fees)
+    function advance(bytes32 id, address to, address token, uint128 amount, uint128 maxUsd, bytes32 memo)
         external
         onlyFloat
     {
@@ -149,8 +165,10 @@ contract ImprestTeam {
             if (!usdt.transferFrom(float, to, amount)) revert TransferFailed();
         } else {
             if (!payable_[token]) revert CurrencyNotAllowed();
-            (paid, cost) = _swapTo(to, IERC20T(token), amount, maxUsd, swap);
+            cost = _swapCost(IERC20T(token), amount, maxUsd);
+            paid = amount;
             _limits(m, cost);
+            if (!IERC20T(token).transferFrom(float, to, amount)) revert TransferFailed();
         }
 
         m.open += 1;
@@ -214,27 +232,19 @@ contract ImprestTeam {
         teamSpentToday += cost;
     }
 
-    /// Pulls at most `maxUsd` USD₮ from the float, swaps on the reactor, pays the member everything
-    /// the swap produced (at least `amount`), and sends unused USD₮ back to the float.
-    function _swapTo(address to, IERC20T token, uint128 amount, uint128 maxUsd, bytes calldata swap)
-        private
-        returns (uint128 paid, uint128 cost)
-    {
-        uint256 usdBefore = usdt.balanceOf(address(this));
-        if (!usdt.transferFrom(float, address(this), maxUsd)) revert TransferFailed();
-        uint256 outBefore = token.balanceOf(address(this));
-        usdt.approve(reactor, maxUsd);
-        (bool ok, ) = reactor.call(swap);
-        if (!ok) revert SwapFailed();
-        usdt.approve(reactor, 0);
-        uint256 got = token.balanceOf(address(this)) - outBefore;
+    /// What the float's swap since `mark` cost in USD₮, after checking it bought at least `amount`.
+    function _swapCost(IERC20T token, uint128 amount, uint128 maxUsd) private returns (uint128) {
+        if (markToken != address(token)) revert NoMark();
+        uint256 usdNow = usdt.balanceOf(float);
+        uint256 outNow = token.balanceOf(float);
+        uint256 got = outNow > markOut ? outNow - markOut : 0;
         if (got < amount) revert ShortSwap(got, amount);
-        // Measured as balance changes, so stray tokens sent to this contract can't hide the cost.
-        uint256 left = usdt.balanceOf(address(this)) - usdBefore;
-        if (left > maxUsd) revert SwapFailed();
-        cost = uint128(maxUsd - left);
-        paid = uint128(got);
-        if (!token.transfer(to, got)) revert TransferFailed();
-        if (left > 0 && !usdt.transfer(float, left)) revert TransferFailed();
+        if (usdNow >= markUsd) revert NothingSpent();
+        uint256 cost = markUsd - usdNow;
+        if (cost > maxUsd) revert CostOverMax(cost, maxUsd);
+        markToken = address(0);
+        markUsd = 0;
+        markOut = 0;
+        return uint128(cost);
     }
 }
