@@ -125,3 +125,13 @@ test("retire by transaction hash refuses junk before touching the chain", async 
   const bad = await a.request(`/api/staff/${invite}/retire-tx`, json({ hash: "0x123" }));
   assert.equal(bad.status, 400);
 });
+
+test("a member's wallet is accepted in any letter case", async () => {
+  const a = app();
+  const biz = (await (await a.request("/api/businesses", json({ name: "Case Team", wallet: WALLET }))).json()) as any;
+  const mixed = "0x82B812c09dEDe4ae2000000000000000000000Aa"; // bad checksum casing
+  const ok = await a.request("/api/me/staff", json({ name: "James", wallet: mixed, perRequest: 25, daily: 50 }, biz.ownerToken));
+  assert.equal(ok.status, 200);
+  const bad = await a.request("/api/me/staff", json({ name: "James", wallet: "0x82b8", perRequest: 25, daily: 50 }, biz.ownerToken));
+  assert.match(((await bad.json()) as any).error, /isn't valid/);
+});

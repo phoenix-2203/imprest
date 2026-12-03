@@ -171,7 +171,11 @@ export function makeApi(d: ApiDeps): Hono {
     const body = await c.req.json<{ name?: string; wallet?: string; perRequest?: number; daily?: number; maxOpen?: number; currency?: string }>();
     const cur = body.currency && CURRENCIES[body.currency] ? body.currency : b.version === 2 ? "USDT" : "cNGN";
     const name = (body.name ?? "").trim().slice(0, 60);
-    if (!name || !body.wallet || !isAddress(body.wallet)) return c.json({ error: "name and wallet are required" }, 400);
+    if (!name) return c.json({ error: "Add their name." }, 400);
+    // Any letter case is fine: only the 40 hex characters matter.
+    const raw = String(body.wallet ?? "").trim().toLowerCase();
+    if (!isAddress(raw, { strict: false })) return c.json({ error: "That wallet address isn't valid: it should be 0x followed by 40 characters (0-9, a-f)." }, 400);
+    body.wallet = getAddress(raw);
     const perRequest = Number(body.perRequest), daily = Number(body.daily), maxOpen = Math.max(1, Number(body.maxOpen ?? 1));
     if (!(perRequest > 0) || !(daily >= perRequest)) return c.json({ error: "limits must be positive and daily ≥ per request" }, 400);
     const invite = token(12);

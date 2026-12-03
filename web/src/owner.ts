@@ -455,7 +455,7 @@ async function dashboardView(me: any) {
   add.onclick = busy(add, $("#addOut"), async () => {
     const body = {
       name: $<HTMLInputElement>("#sName").value,
-      wallet: $<HTMLInputElement>("#sWallet").value.trim(),
+      wallet: $<HTMLInputElement>("#sWallet").value.trim().toLowerCase(),
       perRequest: Number($<HTMLInputElement>("#sPer").value),
       daily: Number($<HTMLInputElement>("#sDay").value),
       maxOpen: 1,
