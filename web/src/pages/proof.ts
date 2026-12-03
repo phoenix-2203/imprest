@@ -1,17 +1,17 @@
 import "../style.css";
 import "../styles/proof.css";
 import { chrome } from "../ui/chrome";
-import { bindCopy, esc, naira, short, txA, addrA } from "../ui/money";
+import { AMOUNT_RE, amountIn, bindCopy, esc, short, sumsByCurrency, txA, addrA } from "../ui/money";
 import { getProof, identityHtml, tractionHtml, caseStudyHtml, type Proof, type ProofTx } from "../ui/traction";
 
 chrome("/proof.html");
 const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector(s) as T;
 
 const KIND: Record<string, { label: string; proves: string }> = {
-  convert: { label: "Conversion", proves: "USD₮ from the float swapped for local stablecoin (cNGN today) on Textile FX: firm quote, one atomic approve → swap → reset batch." },
-  disburse: { label: "Payout", proves: "Local stablecoin paid to a registered staff member through ImprestPolicy, inside their per-request, daily and team caps." },
+  convert: { label: "Conversion", proves: "USD₮ from the float swapped for a local stablecoin on Textile FX at a firm quote, in one transaction. On team floats the swap happens inside the payout itself." },
+  disburse: { label: "Payout", proves: "A registered member paid in their own stablecoin through the team's rules contract, inside their per-request, daily and team caps." },
   retire: { label: "Retirement", proves: "An advance closed against a receipt: the receipt's hash and the amount it supports are written on Celo." },
-  revoke: { label: "Revoke", proves: "The owner switched the agent off: its session key was removed from the store wallet in one transaction, so it can't pay anything." },
+  revoke: { label: "Revoke", proves: "The owner switched the agent off: its session key was removed from the team wallet in one transaction, so it can't pay anything." },
   bill: { label: "Bill", proves: "A bill, such as airtime or prepaid electricity, paid straight to the biller over x402 from the float. The biller's confirmation is the receipt." },
 };
 
@@ -41,12 +41,12 @@ async function tagged(hash: string): Promise<boolean | null> {
 
 const amountOf = (t: ProofTx) => {
   if (t.kind === "convert") return t.detail?.replace("->", "→").replace("USDT", "USD₮") ?? "";
-  const m = (t.detail ?? "").match(/₦\s?([\d,.]+)/);
-  return m ? naira(Number(m[1].replace(/,/g, ""))) : "";
+  const a = amountIn(t.detail);
+  return a ? `${a.prefix}${a.n.toLocaleString("en-US", { maximumFractionDigits: 2 })}` : "";
 };
 const what = (t: ProofTx) => {
-  if (t.kind === "disburse") return (t.detail ?? "").replace(/^₦[\d,.]+\s*/, "");
-  if (t.kind === "retire") return `receipt for ${(t.detail ?? "").replace(/^₦[\d,.]+\s*of\s*/, "an advance of ")}`;
+  if (t.kind === "disburse") return (t.detail ?? "").replace(AMOUNT_RE, "").trim();
+  if (t.kind === "retire") return `proof for ${(t.detail ?? "").replace(AMOUNT_RE, "").replace(/^\s*of\s*/, "an advance of ")}`;
   if (t.kind === "convert") return "float top-up for a payout";
   if (t.kind === "revoke") return "agent key revoked by the owner";
   return t.detail ?? "";
@@ -69,7 +69,7 @@ function render(p: Proof) {
         (!who || (who === "team" ? !!t.team : !t.team)) &&
         (!month || new Date(t.created_at * 1000).toISOString().startsWith(month)),
     );
-    const paid = rows.filter((t) => t.kind === "disburse").reduce((n, t) => n + Number((t.detail ?? "").match(/₦\s?([\d,.]+)/)?.[1]?.replace(/,/g, "") ?? 0), 0);
+    const paid = sumsByCurrency(rows.filter((t) => t.kind === "disburse").map((t) => t.detail));
     $("#count").textContent = `${rows.length} transaction${rows.length === 1 ? "" : "s"}`;
     $("#rows").innerHTML =
       rows
@@ -77,7 +77,7 @@ function render(p: Proof) {
           (t) => `<tr>
           <td data-l="When">${new Date(t.created_at * 1000).toLocaleString("en-NG", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })}</td>
           <td data-l="Type"><b>${KIND[t.kind]?.label ?? esc(t.kind)}</b>${t.team ? ' <span class="imp-tag">team</span>' : ' <span class="imp-tag imp-tag--ok">real user</span>'}</td>
-          <td data-l="Store">${esc(t.business ?? "")}</td>
+          <td data-l="Team">${esc(t.business ?? "")}</td>
           <td data-l="What">${esc(what(t))}${t.counterparty ? `<br><span class="imp-small imp-muted">to ${addrA(t.counterparty)}</span>` : ""}</td>
           <td class="imp-r" data-l="Amount">${esc(amountOf(t))}</td>
           <td data-l="x402">${t.verified === 1 ? '<span class="imp-tag imp-tag--ok" title="Confirmed independently via Chainstack on buy, paid over x402">✓ x402</span>' : t.verified === 0 ? '<span class="imp-tag imp-tag--warn">not confirmed</span>' : '<span class="imp-muted">–</span>'}</td>
@@ -87,7 +87,7 @@ function render(p: Proof) {
         )
         .join("") || `<tr><td colspan="8" class="imp-ledger__empty">No transactions match these filters.</td></tr>`;
     $("#foot").innerHTML = rows.length
-      ? `<tr><td colspan="4">${rows.length} shown · paid to staff</td><td class="imp-r">${naira(paid)}</td><td colspan="3"></td></tr>`
+      ? `<tr><td colspan="4">${rows.length} shown · paid to people</td><td class="imp-r">${esc(paid)}</td><td colspan="3"></td></tr>`
       : "";
     checkTags();
   };
@@ -112,7 +112,7 @@ function checkTags() {
 $("#explain").innerHTML = Object.values(KIND)
   .map((k) => `<div><dt>${k.label}</dt><dd>${k.proves}</dd></div>`)
   .join("") + `<div><dt>✓ x402</dt><dd>After each payout and retirement the agent paid $0.01 (USD₮) over x402 to Chainstack on buy to confirm the transaction independently.</dd></div><div><dt>tag ✓</dt><dd>Your browser fetched the transaction from a public Celo node and found the attribution code <code>imprest</code> in its input (ERC-8021).</dd></div>`;
-$("#contracts").innerHTML = `Factory ${addrA("0x7e8DEA3FF18Cb2c267Fca6f0814DC2c55F1A25FC")} · Textile reactor ${addrA("0xa9AA0a64769cBed4d3B1Ceb4Df01CdE915C235b3")} · cNGN ${addrA("0xF6829D7393dAe24509eb1E52eE8e572e2E271a4f")} · USD₮ ${addrA("0x48065fbBE25f71C9282ddf5e1cD6D6A887483D5e")}`;
+$("#contracts").innerHTML = `Team factory ${addrA("0x6f99f61b3e7cad7e4bff2eb4e97ba0417cf9eefd")} · v1 factory ${addrA("0x7e8DEA3FF18Cb2c267Fca6f0814DC2c55F1A25FC")} · Textile reactor ${addrA("0xa9AA0a64769cBed4d3B1Ceb4Df01CdE915C235b3")} · cNGN ${addrA("0xF6829D7393dAe24509eb1E52eE8e572e2E271a4f")} · USD₮ ${addrA("0x48065fbBE25f71C9282ddf5e1cD6D6A887483D5e")}`;
 
 getProof()
   .then(render)

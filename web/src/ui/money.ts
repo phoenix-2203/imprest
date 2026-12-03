@@ -51,3 +51,19 @@ export const day = (unix?: number | null) =>
 export const dayTime = (unix?: number | null) =>
   unix ? new Date(unix * 1000).toLocaleString("en-NG", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "";
 export const daysSince = (unix?: number | null) => (unix ? Math.max(0, Math.floor((Date.now() / 1000 - unix) / 86400)) : 0);
+
+/** A ledger detail starts with its amount in any payout currency: "₦8000 …", "R$120 …", "$40 …", "Rp250,000 …". */
+export const AMOUNT_RE = /^(COL\$|AR\$|MX\$|R\$|Rp|\$|₦)\s?([\d,.]+)/;
+export const amountIn = (detail: string | null): { prefix: string; n: number } | null => {
+  const m = (detail ?? "").match(AMOUNT_RE);
+  return m ? { prefix: m[1], n: Number(m[2].replace(/,/g, "")) } : null;
+};
+/** Totals per currency, biggest first: "₦12,000 · R$120 · $40". */
+export const sumsByCurrency = (details: (string | null)[]) => {
+  const sums = new Map<string, number>();
+  for (const d of details) {
+    const a = amountIn(d);
+    if (a) sums.set(a.prefix, (sums.get(a.prefix) ?? 0) + a.n);
+  }
+  return [...sums].map(([p, n]) => `${p}${n.toLocaleString("en-US", { maximumFractionDigits: 2 })}`).join(" · ") || "0";
+};
