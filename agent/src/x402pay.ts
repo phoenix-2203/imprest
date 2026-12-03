@@ -37,7 +37,7 @@ export function pickRequirement(c: Challenge, url: string, asset: string, maxUni
 }
 
 export async function payX402(session: Session, url: string, asset: string, maxUnits: bigint, f: typeof fetch = fetch) {
-  const accept = { accept: "application/json" };
+  const accept = { accept: "application/json", "X-Agent-Name": "Imprest" };
   const first = await f(url, { headers: accept });
   const firstText = await first.text();
   if (first.status !== 402) return { status: first.status, body: safeJson(firstText), text: firstText };

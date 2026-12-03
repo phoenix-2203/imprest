@@ -217,7 +217,9 @@ export async function payBill(d: Deps, requestId: number): Promise<Outcome> {
   } catch (e: any) {
     const raw = String(e?.message ?? e);
     console.error(`[bill] request #${requestId} failed:`, raw.slice(0, 600));
-    const note = /spend_limit|spend cap/i.test(raw)
+    const note = /no readable payment options|Deployment Paused|temporarily paused/i.test(raw)
+      ? "AbaPay's service is offline right now, so nothing was paid. Try again later."
+      : /spend_limit|spend cap/i.test(raw)
       ? "The agent hit today's USD₮ limit you set. It resets at midnight UTC, or raise it on the owner page."
       : /approval|checker/i.test(raw)
         ? "Bills aren't switched on for the store yet. Open the owner page and press Enable bills."
@@ -225,7 +227,8 @@ export async function payBill(d: Deps, requestId: number): Promise<Outcome> {
           ? `AbaPay couldn't complete it: ${raw.replace(/^.*AbaPay:\s*/, "").slice(0, 160)}`
           : plainReason(raw);
     d.db.prepare("UPDATE requests SET status = 'failed', note = ? WHERE id = ?").run(note, requestId);
-    return { ok: false, message: "I couldn't pay that bill just now. The owner has been told.", request: getRequest(d, requestId) };
+    const staffMsg = /offline/.test(note) ? "The bill service (AbaPay) is offline right now. Nothing was paid; try again later." : "I couldn't pay that bill just now. The owner has been told.";
+    return { ok: false, message: staffMsg, request: getRequest(d, requestId) };
   }
 }
 
