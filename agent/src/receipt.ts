@@ -6,7 +6,7 @@ const run = promisify(execFile);
 export type ReceiptKind = "receipt" | "transfer" | "other";
 
 export type Reading = {
-  amount: number | null; // total paid, naira
+  amount: number | null; // total paid, in the receipt's own currency
   date: string | null; // YYYY-MM-DD
   payee: string | null; // shop or recipient
   kind: ReceiptKind;
@@ -63,7 +63,7 @@ export async function ocr(bytes: Uint8Array): Promise<string> {
 
 // ---------------------------------------------------------------- amounts straight from the text
 
-const MONEY = /(?:₦|#|\bN(?:GN)?\s?)?\s?(\d{1,3}(?:[,\s]\d{3})+(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?)/g;
+const MONEY = /(?:₦|#|\bN(?:GN)?\s?|COL\$|AR\$|MX\$|R\$|US\$|\$|\bRp\.?\s?)?\s?(\d{1,3}(?:[,\s]\d{3})+(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?)/g;
 const toNum = (raw: string) => Number(raw.replace(/[,\s]/g, ""));
 const sane = (n: number) => n >= 10 && n < 100_000_000;
 
@@ -92,7 +92,7 @@ export function amountsIn(text: string): number[] {
 
 /** The amount printed next to a money marker or "total"/"amount", as a fallback when the model can't be reached. */
 export function likelyTotal(text: string): number | null {
-  const keyed = text.split(/\n/).filter((l) => /total|amount|paid|sent|₦|NGN|#\s?\d|\bN\s?\d/i.test(l));
+  const keyed = text.split(/\n/).filter((l) => /total|amount|paid|sent|₦|NGN|\$|\bRp|#\s?\d|\bN\s?\d/i.test(l));
   const nums: number[] = [];
   for (const line of keyed) {
     for (const m of line.matchAll(MONEY)) {
@@ -179,7 +179,7 @@ export async function buyCompletion(prompt: string): Promise<string> {
 export function readingPrompt(text: string): string {
   return `You read Nigerian receipts. Below is OCR text from a photo. Reply with ONLY a JSON object:
 {"amount": number|null, "date": "YYYY-MM-DD"|null, "payee": string|null, "kind": "receipt"|"transfer"|"other"}
-amount = the total paid in naira (no commas). kind = "transfer" for a bank/app transfer confirmation, "receipt" for a shop/POS/fuel receipt or invoice, "other" if it is not proof of a payment.
+amount = the total paid, as a plain number in the receipt's own currency (no commas, no currency sign). kind = "transfer" for a bank/app transfer confirmation, "receipt" for a shop/POS/fuel receipt or invoice, "other" if it is not proof of a payment.
 
 OCR text:
 """
@@ -218,7 +218,7 @@ export async function readReceipt(bytes: Uint8Array, complete = buyCompletion): 
 
 // ---------------------------------------------------------------- the rules
 
-const fmt = (n: number) => `₦${n.toLocaleString("en-NG", { maximumFractionDigits: 2 })}`;
+const naira = (n: number) => `₦${n.toLocaleString("en-NG", { maximumFractionDigits: 2 })}`;
 
 /**
  * Decides what a receipt is worth against the advance it should close.
@@ -241,7 +241,7 @@ export function evidenceScore(text: string, reading: Reading): number {
   return score;
 }
 
-export function judge(reading: Reading, advance: { amount: number; paidAt: number }, claimed: number | null, text = ""): Verdict {
+export function judge(reading: Reading, advance: { amount: number; paidAt: number }, claimed: number | null, text = "", fmt: (n: number) => string = naira): Verdict {
   const r = reading.amount;
   if (r == null) return { action: "review", reason: "I couldn't read an amount on the receipt.", spent: claimed };
   if (claimed != null && Math.abs(claimed - r) > Math.max(1, r * 0.01))
