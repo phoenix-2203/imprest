@@ -179,6 +179,7 @@ async function fundAndActivateView(me: any) {
   const hasPolicy = !/^0x0+$/.test(policy);
   app.innerHTML = `
   <h1>${esc(me.business.name)}</h1>
+  ${v2 ? "" : `<div class="imp-note imp-note--warn" style="margin-bottom:1rem">This store was set up on the old naira rules. Switch it to team rules: limits in dollars, each member paid in their own currency. Your wallet and its CELO stay as they are. <button class=ghost id=upgrade>Switch to team rules</button></div>`}
   <div class=card>
     <ol class=steps>
       <li class=done>Team wallet created: <span class=mono>${esc(me.business.wallet)}</span></li>
@@ -197,6 +198,11 @@ async function fundAndActivateView(me: any) {
     <p class=muted style="font-size:.85rem">${v2 ? "This creates your team's spending rules on Celo, lets them pay members from your USD₮ float (swapped by Textile into each member's own currency), and gives the agent a key (for as long as you choose above) that can only pay and close advances through those rules." : "This creates your petty cash rules on Celo, lets them pay out cNGN from your wallet, and gives the agent a key (for as long as you choose above) that can only convert USD₮ (up to your daily cap) and pay staff through those rules."} You can switch it off any time.</p>
   </div>`;
   $("#refresh").onclick = (e) => (e.preventDefault(), render());
+  const up = document.querySelector<HTMLButtonElement>("#upgrade");
+  if (up) up.onclick = busy(up, $("#out"), async () => {
+    await api("/api/me", { method: "PATCH", token: store.token, body: JSON.stringify({ upgrade: true }) });
+    await render();
+  });
   const go = $<HTMLButtonElement>("#go");
   go.onclick = busy(go, $("#out"), async () => {
     const floatCap = Number($<HTMLInputElement>("#floatCap").value);
