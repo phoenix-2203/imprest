@@ -92,9 +92,10 @@ function openCard(me: Me) {
         <span class="imp-st-camera__inner">${icon("camera")}<b>Snap the receipt</b><small>or choose a photo</small></span>
         <img id="preview" alt="Your receipt" hidden>
       </label>
-      <label class="imp-field"><span>Amount on the receipt (optional, I read it from the photo)</span>
-        <input class="imp-input" id="amt" name="amount" type="number" inputmode="decimal" min="1" step="any" placeholder="e.g. 7850"></label>
-      <button class="imp-btn imp-btn--primary imp-btn--lg imp-btn--block" id="retire">${icon("receipt")}Send receipt</button>
+      <div id="readOut" aria-live="polite"></div>
+      <label class="imp-field" id="amtField" hidden><span>Amount on the receipt (₦)</span>
+        <input class="imp-input imp-input--big" id="amt" name="amount" type="number" inputmode="decimal" min="1" step="any" placeholder="e.g. 7850"></label>
+      <button class="imp-btn imp-btn--primary imp-btn--lg imp-btn--block" id="retire" hidden>${icon("receipt")}Yes, retire it</button>
     </form>
     <div id="rcptOut" aria-live="polite"></div>
     <p class="imp-muted imp-small" style="margin:.75rem 0 0">Paid the vendor in ${LOCAL.token}? Send the transaction hash to the Telegram bot instead.</p>
@@ -180,37 +181,58 @@ async function render(): Promise<void> {
     });
   }
 
-  // receipt
+  // receipt: read the photo first, show what was read, retire only once the staff member confirms the amount
   const rf = $<HTMLFormElement>("#rcptForm");
   if (rf) {
     const photo = $<HTMLInputElement>("#photo");
-    photo.addEventListener("change", () => {
+    let token = "";
+    photo.addEventListener("change", async () => {
       const f = photo.files?.[0];
       const img = $<HTMLImageElement>("#preview");
       if (!f) return;
       img.src = URL.createObjectURL(f);
       img.hidden = false;
       $("#camLabel").classList.add("imp-st-camera--has");
+      const out = $("#readOut");
+      out.innerHTML = `<ul class="imp-checks"><li data-wait>Reading your receipt…</li></ul>`;
+      $("#rcptOut").innerHTML = "";
+      const body = new FormData();
+      body.set("photo", f);
+      try {
+        const r = await fetch(`/api/staff/${invite}/receipt/read`, { method: "POST", body }).then((x) => x.json());
+        if (r.error) throw new Error(r.error);
+        token = r.token;
+        $<HTMLInputElement>("#amt").value = r.amount != null ? String(r.amount) : "";
+        $("#amtField").hidden = false;
+        $("#retire").hidden = false;
+        out.innerHTML =
+          r.amount != null
+            ? `<div class="imp-note">I read <b>${naira(r.amount)}</b>${r.date ? ` · ${esc(r.date)}` : ""}${r.payee ? ` · ${esc(r.payee)}` : ""}. Is that the total on the receipt? If not, correct it below.</div>`
+            : `<div class="imp-note imp-note--warn">I couldn't read the total. Type the amount on the receipt below.</div>`;
+        $<HTMLInputElement>("#amt").focus();
+      } catch (err: any) {
+        out.innerHTML = `<p class="imp-out imp-out--bad">I couldn't read that photo (${esc(err.message)}). Try a clearer, flatter photo.</p>`;
+      }
     });
     rf.addEventListener("submit", async (e) => {
       e.preventDefault();
-      const file = photo.files?.[0];
       const out = $("#rcptOut");
-      if (!file) return void (out.innerHTML = `<p class="imp-out imp-out--bad">Add a photo of the receipt first.</p>`);
+      const amount = $<HTMLInputElement>("#amt").value;
+      if (!token) return void (out.innerHTML = `<p class="imp-out imp-out--bad">Add a photo of the receipt first.</p>`);
+      if (!(Number(amount) > 0)) return void (out.innerHTML = `<p class="imp-out imp-out--bad">Type the amount on the receipt.</p>`);
       const btn = $<HTMLButtonElement>("#retire");
       btn.disabled = true;
-      out.innerHTML = `<div class="imp-slip imp-st-result"><ul class="imp-checks"><li data-wait>Reading your receipt…</li></ul></div>`;
+      out.innerHTML = `<div class="imp-slip imp-st-result"><ul class="imp-checks"><li data-wait>Checking it against your advance…</li></ul></div>`;
       const body = new FormData();
-      body.set("photo", file);
-      const amount = $<HTMLInputElement>("#amt").value;
-      if (amount) body.set("amount", amount);
+      body.set("token", token);
+      body.set("amount", amount);
       try {
         const r = await fetch(`/api/staff/${invite}/receipt`, { method: "POST", body }).then((x) => x.json());
-        const status = !r.ok ? "refused" : /owner/.test(r.message ?? "") ? "review" : "retired";
+        const status = !r.ok ? "refused" : r.status === "review" ? "review" : "retired";
         out.innerHTML = resultHtml({ ok: r.ok, message: r.message ?? r.error, status, tx: r.tx }, me, "receipt");
         if (r.ok && status === "retired") setTimeout(render, 5000);
       } catch (err: any) {
-        out.innerHTML = `<p class="imp-out imp-out--bad">The upload didn't finish: ${esc(err.message)}. Try again on a stronger signal.</p>`;
+        out.innerHTML = `<p class="imp-out imp-out--bad">That didn't finish: ${esc(err.message)}. Try again on a stronger signal.</p>`;
       } finally {
         btn.disabled = false;
       }
