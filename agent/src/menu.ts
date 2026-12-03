@@ -146,10 +146,17 @@ export function installMenu(
     if (v === "ok" && d.step === "confirm") {
       clear(ctx);
       await ctx.editMessageReplyMarkup().catch(() => {});
-      await ctx.replyWithChatAction("typing");
-      const out = d.flow === "cash"
-        ? await ask(deps, s.id, `${d.amount} ${d.note || d.category}`, d.category)
-        : await askBill(deps, s.id, billOf(d)!);
+      await ctx.replyWithChatAction("typing").catch(() => {});
+      let out: Outcome;
+      try {
+        out = d.flow === "cash"
+          ? await ask(deps, s.id, `${d.amount} ${d.note || d.category}`, d.category)
+          : await askBill(deps, s.id, billOf(d)!);
+      } catch (e: any) {
+        // Never leave the staff member with a silent chat: say it failed, keep the details in the log.
+        console.error(`[menu] ${d.flow} confirm failed:`, String(e?.stack ?? e).slice(0, 800));
+        return ctx.reply("⚠️ That didn't go through, and nothing was paid. Try again in a minute; if it keeps failing, tell the owner.", { reply_markup: new InlineKeyboard().text("↩️ Menu", "m:menu") });
+      }
       const link = out.request?.pay_tx ? `\n${h.txLink(out.request.pay_tx)}` : "";
       await ctx.reply(`${out.ok ? "" : "⚠️ "}${out.message}${link}`, { link_preview_options: { is_disabled: true }, reply_markup: new InlineKeyboard().text("↩️ Menu", "m:menu") });
       return h.after(out.request, out);
