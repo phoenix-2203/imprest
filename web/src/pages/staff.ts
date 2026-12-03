@@ -161,7 +161,7 @@ function historyCard(me: Me) {
           ${stamp(r.status)}</li>`,
       )
       .join("")}</ul>
-    <p class="imp-small" style="margin:.6rem 0 0"><a href="/records/${esc(invite)}.csv" download>Download my payouts (CSV)</a></p></section>`;
+    <p class="imp-small" style="margin:.6rem 0 0">My payouts: <a href="/statement/${esc(invite)}" target="_blank" rel="noopener">PDF statement</a> · <a href="/records/${esc(invite)}.csv" download>spreadsheet (CSV)</a></p></section>`;
 }
 
 function resultHtml(r: { ok: boolean; message: string; status?: string; tx?: string | null }, me: Me, kind: "ask" | "receipt") {

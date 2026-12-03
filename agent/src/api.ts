@@ -5,7 +5,7 @@ import { getAddress, isAddress, type Address } from "viem";
 import { ask, indicativeRate, retireWithTx, submitReceipt, decide, decideReceipt, getRequest, type Deps, type Outcome } from "./engine.js";
 import { keccak256 } from "viem";
 import { buildBook, bookCsv, bookHtml } from "./report.js";
-import { records, recordsCsv, slipHtml, viewerFor } from "./slip.js";
+import { records, recordsCsv, slipHtml, statementHtml, viewerFor } from "./slip.js";
 import { token, now, type Business, type Staff } from "./db.js";
 import { fromUnits } from "./chain.js";
 import { changeOwed, recordReturnTx } from "./onchain.js";
@@ -364,6 +364,13 @@ export function makeApi(d: ApiDeps): Hono {
     const [r] = v ? records(db, v, Number(c.req.param("id"))) : [];
     if (!v || !r) return c.text("Not found", 404);
     return c.html(slipHtml(r, v, c.req.param("key")));
+  });
+
+  // Every payout so far as a printable statement (PDF from the print dialog).
+  app.get("/statement/:key", (c) => {
+    const v = viewerFor(db, c.req.param("key"));
+    if (!v) return c.text("Not found", 404);
+    return c.html(statementHtml(records(db, v), v, c.req.param("key")));
   });
 
   // Every payout so far as a spreadsheet: the whole team for the owner, their own for a member.

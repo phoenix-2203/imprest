@@ -353,7 +353,6 @@ async function dashboardView(me: any) {
     <p class=muted>Open this once on your phone so the agent can ask you before large payments and tell you about every payment.</p>
     <a class=btn href="${esc(me.business.ownerLink)}" target=_blank>Connect my Telegram</a>
     <a class="btn ghost" href="/report/${esc(store.token)}/${month}" target=_blank>This month's ${v2 ? "spending" : "petty cash"} book</a>
-    <a class="btn ghost" href="/records/${esc(store.token)}.csv" download>Download all payouts (CSV)</a>
     <p class=muted style="font-size:.85rem;margin-top:.8rem">Open this dashboard on another device: <button class=ghost data-copy="${esc(`${location.origin}/owner.html#owner=${store.token}&wallet=${me.business.wallet}`)}">Copy private dashboard link</button> Keep it private: it shows your books (it can't move money; that needs your passkey).</p>
   </div>
   <div class=card>
@@ -381,7 +380,8 @@ async function dashboardView(me: any) {
     <p><button id=add>Add and set their limits on Celo</button></p><div id=addOut class=msg></div>
   </div>
   <div class=card>
-    <h2>Recent requests</h2>
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:.75rem;flex-wrap:wrap"><h2 style="margin:0">Recent requests</h2>
+      <div><a class="btn ghost" href="/statement/${esc(store.token)}" target=_blank>All payouts (PDF)</a> <a class="btn ghost" href="/records/${esc(store.token)}.csv" download>Spreadsheet (CSV)</a></div></div>
     <table><thead><tr><th>When</th><th>Who</th><th>For</th><th>Amount</th><th>Status</th><th>Onchain</th></tr></thead><tbody>
     ${me.requests
       .map(

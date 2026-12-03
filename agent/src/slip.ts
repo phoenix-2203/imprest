@@ -53,15 +53,18 @@ export function records(db: DatabaseSync, v: Viewer, id?: number): RecordRow[] {
 }
 
 const cur = (r: RecordRow) => r.currency ?? "cNGN"; // rows from before team rules are naira
+/** "3 Dec 2026, 09:45" (UTC) for people; the CSV keeps ISO times. */
+const day = (t: number | null) =>
+  t ? new Date(t * 1000).toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "UTC" }) + " UTC" : "";
 const iso = (t: number | null) => (t ? new Date(t * 1000).toISOString().replace("T", " ").slice(0, 16) + " UTC" : "");
 const proofTx = (r: RecordRow) => (r.receipt_ref?.startsWith("tx:") ? r.receipt_ref.slice(3) : null);
 const change = (r: RecordRow) => (r.status === "retired" && r.receipt_amount != null ? Math.round((r.amount - r.receipt_amount) * 100) / 100 : null);
 const STATUS: Record<string, string> = {
-  paid: "Paid · waiting for proof",
-  retired: "Closed with proof",
+  paid: "Paid · receipt due",
+  retired: "Paid · receipt in",
   pending_approval: "Waiting for the owner",
   approved: "Approved",
-  review: "Proof under review",
+  review: "Receipt being checked",
   declined: "Declined",
   failed: "Not paid",
 };
@@ -94,7 +97,7 @@ export function slipHtml(r: RecordRow, v: Viewer, key: string): string {
   const b = v.business;
   const c = cur(r);
   const m = (n: number) => money(c, n);
-  const rate = r.usd_cost && c !== "USDT" ? `$1 ≈ ${money(c, Math.round((r.amount / r.usd_cost) * 100) / 100)}` : "";
+  const rate = r.usd_cost && c !== "USDT" ? `$1 = ${money(c, Math.round((r.amount / r.usd_cost) * 100) / 100)}` : "";
   const reading = (() => {
     try {
       return r.receipt_reading ? (JSON.parse(r.receipt_reading) as { payee?: string; date?: string; kind?: string }) : null;
@@ -105,9 +108,9 @@ export function slipHtml(r: RecordRow, v: Viewer, key: string): string {
   const ch = change(r);
   const row = (k: string, val: string) => (val ? `<tr><th>${k}</th><td>${val}</td></tr>` : "");
   const proof = proofTx(r)
-    ? `Paid the vendor on Celo: ${tx(proofTx(r), short(proofTx(r)!))}${reading?.payee ? ` · to ${esc(short(reading.payee))}` : ""}`
+    ? `Paid straight to the seller from ${esc(r.member)}'s wallet · ${tx(proofTx(r), "see the payment")}`
     : r.receipt_path
-      ? `Receipt photo${reading?.payee ? ` · ${esc(reading.payee)}` : ""}${reading?.date ? ` · dated ${esc(reading.date)}` : ""}${v.owner ? ` · <a href="/receipt/${esc(key)}/${r.id}">see the photo</a>` : ""}`
+      ? `Receipt${reading?.payee ? ` from ${esc(reading.payee)}` : ""}${reading?.date ? `, dated ${esc(reading.date)}` : ""}${v.owner ? ` · <a href="/receipt/${esc(key)}/${r.id}">see the photo</a>` : ""}`
       : "";
   return `<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
 <title>Receipt #${r.id} · ${esc(b.name)} · Imprest</title><link rel="icon" href="/favicon.svg" type="image/svg+xml">
@@ -124,21 +127,56 @@ th{color:#4a5a53;font-weight:500;width:38%}a{color:#0a6b57}.foot{color:#4a5a53;f
 .btn{display:inline-block;background:#0b1f17;color:#fff;border:0;border-radius:999px;padding:.5rem 1rem;font:600 13px Geist,system-ui;cursor:pointer;margin-top:1rem}
 @media print{body{background:#fff;padding:0}.slip{box-shadow:none;border:0}.btn{display:none}a{color:inherit}}</style></head><body>
 <div class=slip>
-<div class=top><div><small>Payout receipt · #${r.id}</small><h1>${esc(b.name)}</h1></div><span class="st${r.status === "retired" ? "" : " open"}">${esc(STATUS[r.status] ?? r.status)}</span></div>
+<div class=top><div><small>Receipt · #${r.id}</small><h1>${esc(b.name)}</h1></div><span class="st${r.status === "retired" ? "" : " open"}">${esc(STATUS[r.status] ?? r.status)}</span></div>
 <p class=amt>${m(r.amount)}</p>
-<p class=usd>${esc(currency(c).name)}${r.usd_cost != null && c !== "USDT" ? ` · cost the float ${money("USDT", r.usd_cost)} USD₮${rate ? ` · ${rate}` : ""}` : ""}</p>
+<p class=usd>${r.usd_cost != null && c !== "USDT" ? `Cost the team ${money("USDT", r.usd_cost)}${rate ? ` (rate: ${rate})` : ""}` : c === "USDT" ? "US dollars" : ""}</p>
 <table>
 ${row("To", `${esc(r.member)} · <span style="font-family:'Geist Mono',monospace">${esc(short(r.member_wallet))}</span>`)}
 ${row("For", `${esc(r.purpose)} <span style="color:#4a5a53">(${esc(r.category)})</span>`)}
-${row("Asked", iso(r.created_at))}
-${row("Paid", r.paid_at ? `${iso(r.paid_at)} · ${tx(r.pay_tx, "payment on Celo")}${r.convert_tx ? ` · ${tx(r.convert_tx, "conversion")}` : ""}` : "")}
-${row("Proof of spend", r.receipt_amount != null ? `${m(r.receipt_amount)}${proof ? `<br>${proof}` : ""}` : r.status === "paid" ? "Not yet" : "")}
-${row("Change owed", ch != null ? (ch > 0 ? m(ch) : "None") : "")}
-${row("Closed", r.retired_at ? `${iso(r.retired_at)} · ${tx(r.retire_tx, "retirement on Celo", true)}` : "")}
+${row("Requested", day(r.created_at))}
+${row("Paid", r.paid_at ? `${day(r.paid_at)} · ${tx(r.pay_tx, "see the payment")}` : "")}
+${row("Spent", r.receipt_amount != null ? `${m(r.receipt_amount)}${proof ? `<br>${proof}` : ""}` : r.status === "paid" ? "Waiting for the receipt" : "")}
+${row("Money to give back", ch != null ? (ch > 0 ? m(ch) : "None") : "")}
+${row("Closed", r.retired_at ? `${day(r.retired_at)} · ${tx(r.retire_tx, "see the record", true)}` : "")}
 ${row("Note", r.note ? esc(r.note) : "")}
-${row("Rules contract", b.policy ? `<a href="https://celoscan.io/address/${esc(b.policy)}">${esc(short(b.policy))}</a>` : "")}
 </table>
 <button class=btn onclick="print()">Print or save as PDF</button>
-<p class=foot>Limits, the payment and its closing are enforced and recorded on Celo by the team's rules contract. Kept by Imprest.</p>
+<p class=foot>Every payment on this receipt is recorded publicly and can't be changed. Issued by Imprest for ${esc(b.name)}.</p>
+</div></body></html>`;
+}
+
+/** All payouts so far as one printable statement (save as PDF from the print dialog). */
+export function statementHtml(rows: RecordRow[], v: Viewer, key: string): string {
+  const b = v.business;
+  const who = v.owner ? "All members" : rows[0]?.member ?? "";
+  const paid = rows.filter((r) => r.paid_at);
+  const usd = paid.reduce((n, r) => n + (r.currency ? (r.usd_cost ?? 0) : 0), 0);
+  const open = paid.filter((r) => r.status === "paid").length;
+  const short2 = (t: number | null) => (t ? new Date(t * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }) : "");
+  const lines = rows
+    .map(
+      (r) => `<tr><td>${short2(r.paid_at ?? r.created_at)}</td>${v.owner ? `<td>${esc(r.member)}</td>` : ""}<td>${esc(r.purpose)}</td>
+      <td class=n>${money(cur(r), r.amount)}</td><td class=n>${r.currency && r.usd_cost != null ? money("USDT", r.usd_cost) : ""}</td>
+      <td>${esc(STATUS[r.status] ?? r.status)}</td><td>${r.pay_tx ? `<a href="/slip/${esc(key)}/${r.id}">receipt</a>` : ""}</td></tr>`,
+    )
+    .join("");
+  return `<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+<title>Payouts · ${esc(b.name)} · Imprest</title><link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<style>@font-face{font-family:Geist;src:url(/fonts/geist.woff2) format("woff2");font-weight:100 900}
+*{box-sizing:border-box}body{font:14px/1.5 Geist,system-ui,sans-serif;color:#0b1f17;background:#f3f6f4;margin:0;padding:2rem 1rem}
+.doc{max-width:900px;margin:0 auto;background:#fff;border:1px solid #e3e9e5;border-radius:20px;padding:1.6rem}
+.top{display:flex;justify-content:space-between;gap:1rem;flex-wrap:wrap;border-bottom:3px double #0b1f17;padding-bottom:.9rem}
+small{color:#4a5a53;font-size:12px;letter-spacing:.06em;text-transform:uppercase;font-weight:600}h1{margin:.15rem 0 0;font-size:1.5rem;letter-spacing:-.03em}
+.k{display:flex;gap:2rem;flex-wrap:wrap;margin:1rem 0}.k b{display:block;font-size:1.35rem;letter-spacing:-.03em}.k span{color:#4a5a53;font-size:12px}
+table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:.5rem .4rem;border-bottom:1px solid #e3e9e5;vertical-align:top}
+th{color:#4a5a53;font-size:12px;font-weight:600}.n{text-align:right;white-space:nowrap}a{color:#0a6b57}
+.btn{display:inline-block;background:#0b1f17;color:#fff;border:0;border-radius:999px;padding:.5rem 1rem;font:600 13px Geist,system-ui;cursor:pointer;text-decoration:none}
+.foot{color:#4a5a53;font-size:12px;margin-top:1rem}@media print{body{background:#fff;padding:0}.doc{border:0}.btn{display:none}a{color:inherit;text-decoration:none}}</style></head><body>
+<div class=doc>
+<div class=top><div><small>Payout statement · ${esc(who)}</small><h1>${esc(b.name)}</h1></div>
+<div><button class=btn onclick="print()">Print or save as PDF</button> <a class=btn href="/records/${esc(key)}.csv" download>Spreadsheet (CSV)</a></div></div>
+<div class=k><div><b>${paid.length}</b><span>payouts</span></div>${usd > 0 ? `<div><b>${money("USDT", Math.round(usd * 100) / 100)}</b><span>cost to the team</span></div>` : ""}<div><b>${open}</b><span>receipts still due</span></div></div>
+<table><thead><tr><th>Date</th>${v.owner ? "<th>Member</th>" : ""}<th>For</th><th class=n>Amount</th><th class=n>Cost</th><th>Status</th><th></th></tr></thead><tbody>${lines || `<tr><td colspan=7>No payouts yet.</td></tr>`}</tbody></table>
+<p class=foot>Printed ${short2(Math.floor(Date.now() / 1000))}. Every payment listed here is recorded publicly and can't be changed. Issued by Imprest for ${esc(b.name)}.</p>
 </div></body></html>`;
 }
