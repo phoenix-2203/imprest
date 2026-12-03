@@ -133,22 +133,22 @@ function busy<T>(btn: HTMLButtonElement, out: HTMLElement, fn: () => Promise<T>)
 
 function setupView() {
   app.innerHTML = `
-  <h1>Set up petty cash</h1>
-  <p class=lead>Your staff ask on Telegram. Imprest pays them in cNGN from a float you keep in dollars, only inside the limits you set here, and won't pay anyone again until they bring a receipt.</p>
+  <h1>Start a team float</h1>
+  <p class=lead>One USD₮ float. Members ask on Telegram and get paid in their own stablecoin, only inside the limits you set here, and only after proving their last spend.</p>
   <div class=card>
     <ol class=steps>
-      <li class=now>Create your business wallet. A passkey (Face ID or fingerprint) holds it; nobody else, including us, can move your money.</li>
+      <li class=now>Create your team wallet. A passkey (Face ID or fingerprint) holds it; nobody else, including us, can move your money.</li>
       <li>Add USD₮ on Celo to the wallet.</li>
       <li>Set your limits and switch the agent on.</li>
     </ol>
-    <label>Business name</label><input id=name placeholder="e.g. Ade Stores, Bodija" maxlength=80>
+    <label>Team name</label><input id=name placeholder="e.g. Nightshift Labs" maxlength=80>
     <p><button id=go>Create wallet with passkey</button></p><div id=out class=msg></div>
     <p class=muted style="font-size:.85rem">Already set up on this device? <a href=# id=back>Unlock with your passkey</a></p>
   </div>`;
   const go = $<HTMLButtonElement>("#go");
   go.onclick = busy(go, $("#out"), async () => {
     const name = $<HTMLInputElement>("#name").value.trim();
-    if (!name) throw new Error("Enter your business name");
+    if (!name) throw new Error("Enter your team name");
     const w = await client.createPasskeyWallet({ name: `Imprest · ${name}` });
     admin = { wallet: { address: w.address }, signer: w.signer };
     if (w.signer.credential.kind === "webauthn") saveCred(w.address, w.signer.credential as Cred);
@@ -181,14 +181,14 @@ async function fundAndActivateView(me: any) {
   <h1>${esc(me.business.name)}</h1>
   <div class=card>
     <ol class=steps>
-      <li class=done>Business wallet created: <span class=mono>${esc(me.business.wallet)}</span></li>
+      <li class=done>Team wallet created: <span class=mono>${esc(me.business.wallet)}</span></li>
       <li class="${usdt > 0n ? "done" : "now"}">Add USD₮ on Celo to that address (from MiniPay, an exchange, or the hackathon faucet). Balance: <b>${fromUnits(usdt).toFixed(2)} USD₮</b> <a href=# id=refresh>refresh</a></li>
       <li class="${usdt > 0n && celo >= 19 ? "now" : celo < 19 ? "now" : ""}">Add about <b>20 CELO</b> to the same address. Altana charges a one-time registration (about $1 in CELO, extra refunded) for your key and the agent's key. Balance: <b>${celo.toFixed(2)} CELO</b></li>
       <li class="${usdt > 0n && celo >= 19 ? "now" : ""}">Set your limits and switch the agent on.</li>
     </ol>
     <div class=row>
       <div><label>Most the whole team can draw in a day (${cur})</label><input id=floatCap type=number value=${v2 ? 200 : 100000} min=1></div>
-      <div><label>Most USD₮ the agent may convert in a day</label><input id=usdtCap type=number value=100 min=1></div>
+      <div><label>${v2 ? "Most USD₮ the agent may move in a day" : "Most USD₮ the agent may convert in a day"}</label><input id=usdtCap type=number value=100 min=1></div>
       <div><label>Ask me before paying more than (${cur})</label><input id=approve type=number value=${me.business.approvalOver}></div>
       <div><label>Agent key lasts</label><select id=keyDays><option value=7>7 days</option><option value=30 selected>30 days</option><option value=90>90 days</option></select></div>
     </div>
