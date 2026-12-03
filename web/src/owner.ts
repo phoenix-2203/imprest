@@ -134,7 +134,7 @@ function busy<T>(btn: HTMLButtonElement, out: HTMLElement, fn: () => Promise<T>)
 function setupView() {
   app.innerHTML = `
   <h1>Start a team float</h1>
-  <p class=lead>One USD₮ float. Members ask on Telegram and get paid in their own stablecoin, only inside the limits you set here, and only after proving their last spend.</p>
+  <p class=lead>One USD₮ float. Members ask from their phone and get paid in their own stablecoin, only inside the limits you set here, and only after proving their last spend.</p>
   <div class=card>
     <ol class=steps>
       <li class=now>Create your team wallet. A passkey (Face ID or fingerprint) holds it; nobody else, including us, can move your money.</li>
