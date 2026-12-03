@@ -5,6 +5,7 @@ import { getAddress, isAddress, type Address } from "viem";
 import { ask, indicativeRate, retireWithTx, submitReceipt, decide, decideReceipt, getRequest, type Deps, type Outcome } from "./engine.js";
 import { keccak256 } from "viem";
 import { buildBook, bookCsv, bookHtml } from "./report.js";
+import { records, recordsCsv, slipHtml, viewerFor } from "./slip.js";
 import { token, now, type Business, type Staff } from "./db.js";
 import { fromUnits } from "./chain.js";
 import { changeOwed, recordReturnTx } from "./onchain.js";
@@ -355,6 +356,27 @@ export function makeApi(d: ApiDeps): Hono {
       return c.body(bookCsv(book));
     }
     return c.html(bookHtml(book, `/report/${c.req.param("token")}/${month}.csv`));
+  });
+
+  // A printable receipt for one payout, for the owner or the member it was paid to.
+  app.get("/slip/:key/:id", (c) => {
+    const v = viewerFor(db, c.req.param("key"));
+    const [r] = v ? records(db, v, Number(c.req.param("id"))) : [];
+    if (!v || !r) return c.text("Not found", 404);
+    return c.html(slipHtml(r, v, c.req.param("key")));
+  });
+
+  // Every payout so far as a spreadsheet: the whole team for the owner, their own for a member.
+  app.get("/records/:file", (c) => {
+    const file = c.req.param("file");
+    if (!file.endsWith(".csv")) return c.text("Not found", 404);
+    const key = file.slice(0, -4);
+    const v = viewerFor(db, key);
+    if (!v) return c.text("Not found", 404);
+    const day = new Date().toISOString().slice(0, 10);
+    c.header("Content-Type", "text/csv; charset=utf-8");
+    c.header("Content-Disposition", `attachment; filename="imprest-${v.owner ? "team" : "my"}-payouts-${day}.csv"`);
+    return c.body(recordsCsv(records(db, v), config.publicUrl, key));
   });
 
   app.get("/receipt/:token/:id", (c) => {

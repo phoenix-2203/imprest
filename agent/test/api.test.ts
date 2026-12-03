@@ -135,3 +135,19 @@ test("a member's wallet is accepted in any letter case", async () => {
   const bad = await a.request("/api/me/staff", json({ name: "James", wallet: "0x82b8", perRequest: 25, daily: 50 }, biz.ownerToken));
   assert.match(((await bad.json()) as any).error, /isn't valid/);
 });
+
+test("receipts and the full record: owner sees the team, a member only their own", async () => {
+  const a = app();
+  const biz = (await (await a.request("/api/businesses", json({ name: "Rec Team", wallet: WALLET }))).json()) as any;
+  const add = async (name: string, wallet: string) =>
+    ((await (await a.request("/api/me/staff", json({ name, wallet, perRequest: 20, daily: 50, currency: "wBRL" }, biz.ownerToken))).json()) as any).webLink.split("#")[1];
+  const ana = await add("Ana", "0x00000000000000000000000000000000000000a1");
+  const bo = await add("Bo", "0x00000000000000000000000000000000000000a2");
+  const rows = await a.request(`/records/${biz.ownerToken}.csv`);
+  assert.equal(rows.status, 200);
+  assert.match(rows.headers.get("content-disposition") ?? "", /imprest-team-payouts/);
+  assert.match(await rows.text(), /^id,requested_utc,paid_utc,member/);
+  assert.equal((await a.request(`/records/${ana}.csv`)).status, 200);
+  assert.equal((await a.request(`/records/nope.csv`)).status, 404);
+  assert.equal((await a.request(`/slip/${bo}/999`)).status, 404);
+});
