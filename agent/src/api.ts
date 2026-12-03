@@ -133,7 +133,9 @@ export function makeApi(d: ApiDeps): Hono {
   app.patch("/api/me", async (c) => {
     const b = owner(c);
     if (!b) return c.json({ error: "unknown owner" }, 401);
-    const body = await c.req.json<{ approvalOver?: number; upgrade?: boolean }>();
+    const body = await c.req.json<{ approvalOver?: number; upgrade?: boolean; agentId?: string }>();
+    // The wallet's ERC-8004 agent number, once the owner registered it from the owner page.
+    if (typeof body.agentId === "string" && /^\d{1,30}$/.test(body.agentId)) db.prepare("UPDATE businesses SET agent_id = ? WHERE id = ?").run(body.agentId, b.id);
     // Move a v1 (naira petty cash) store to v2 team rules before the agent is switched on, so its
     // wallet and CELO are kept. Its v1 contract is left alone; members are added again on the team contract.
     // Also moves a v2 team to a newer team contract (same wallet; the old contract is simply left unused).

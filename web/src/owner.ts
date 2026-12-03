@@ -292,7 +292,7 @@ async function dashboardView(me: any) {
     ? `Agent <b>#${esc(me.business.agentId)}</b> · <a href="${esc(agentPageUrl(42220, me.business.agentId) ?? "#")}" target=_blank>view on 8004scan</a>`
     : ids > 0n
       ? `Registered (${ids} identity) · <a href="https://explorer.altana.network/" target=_blank>Altana explorer</a>`
-      : "Not registered yet: it registers itself on the first agent action.";
+      : "Not registered yet.";
   const open = me.requests.filter((r: any) => r.status === "paid");
   const month = new Date().toISOString().slice(0, 7);
   const since = Math.floor(Date.now() / 86_400_000) * 86_400;
@@ -403,8 +403,9 @@ async function dashboardView(me: any) {
   </div>
   <div class=card>
     <h2>Agent identity</h2>
-    <p class=muted>Your store wallet is registered as an agent on Celo's ERC-8004 registry, so anyone can look it up before dealing with it.</p>
+    <p class=muted>Your ${v2 ? "team" : "store"} wallet is listed as an agent on Celo's ERC-8004 registry, so anyone can look it up before dealing with it.</p>
     <p>${agentLink}</p>
+    ${!me.business.agentId && ids === 0n ? `<p><button id=reg8004>Register on ERC-8004</button> <span class=muted style="font-size:.85rem">One passkey tap, a few cents in USD₮.</span></p><div id=regOut class=msg></div>` : ""}
   </div>
   ${cfg.bills ? `<div class=card>
     <h2>Bills: airtime and light</h2>
@@ -485,6 +486,27 @@ async function dashboardView(me: any) {
     const t = $<HTMLSelectElement>("#wToken").value;
     $<HTMLInputElement>("#wAmt").value = String(Math.floor(maxOf(t) * 1e6) / 1e6);
   };
+  const reg = document.querySelector<HTMLButtonElement>("#reg8004");
+  if (reg)
+    reg.onclick = busy(reg, $("#regOut"), async () => {
+      const a = await unlock();
+      const r = await client.registerAgentIdentity({
+        wallet: a.wallet,
+        signer: a.signer,
+        identity: {
+          name: `Imprest · ${me.business.name}`,
+          description: "Team spending agent: pays each member in their own stablecoin from a USD₮ float, inside limits set on chain, and closes every advance against proof of the spend.",
+          endpoint: location.origin,
+        },
+        feeToken: TOKENS.USDT,
+      });
+      if (r.status === "registered") {
+        await api("/api/me", { method: "PATCH", token: store.token, body: JSON.stringify({ agentId: r.agentId }) });
+        return render();
+      }
+      if (r.status === "skipped" && r.reason === "already-registered") return render();
+      throw new Error(`Registration didn't go through: ${"reason" in r ? r.reason : r.status}. Try again.`);
+    });
   const saveSettings = $<HTMLButtonElement>("#saveSettings");
   saveSettings.onclick = busy(saveSettings, $("#setOut"), async () => {
     const approvalOver = Number($<HTMLInputElement>("#setApprove").value);
