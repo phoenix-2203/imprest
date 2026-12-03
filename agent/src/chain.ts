@@ -33,6 +33,25 @@ export const policyAbi = parseAbi([
   "event Retired(bytes32 indexed id, address indexed staff, uint128 spent, uint128 change, bytes32 receipt)",
 ]);
 
+export const teamAbi = parseAbi([
+  "function float() view returns (address)",
+  "function teamDailyCap() view returns (uint128)",
+  "function members(address) view returns (bool active, uint32 open, uint32 maxOpen, uint64 day, uint128 perRequestCap, uint128 dailyCap, uint128 spentToday)",
+  "function remainingToday(address) view returns (uint128 memberLeft, uint128 teamLeft)",
+  "function payable_(address) view returns (bool)",
+  "function setMember(address who, uint128 perRequestCap, uint128 dailyCap, uint32 maxOpen)",
+  "function removeMember(address who)",
+  "function setTeamDailyCap(uint128 cap)",
+  "function setCurrency(address token, bool allowed)",
+  "function advance(bytes32 id, address to, address token, uint128 amount, uint128 maxUsd, bytes swap, bytes32 memo)",
+  "function retire(bytes32 id, uint128 spent, bytes32 proof)",
+]);
+
+export const teamFactoryAbi = parseAbi([
+  "function create(uint128 teamDailyCap) returns (address)",
+  "function teamOf(address) view returns (address)",
+]);
+
 export const factoryAbi = parseAbi([
   "function create(uint128 floatDailyCap) returns (address)",
   "function policyOf(address) view returns (address)",

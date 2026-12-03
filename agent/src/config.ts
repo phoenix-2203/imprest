@@ -29,6 +29,8 @@ export const config = {
   textileApiKey: () => req("TEXTILE_API_KEY"),
   telegramToken: () => req("TELEGRAM_BOT_TOKEN"),
   factory: () => req("FACTORY_ADDRESS") as Address,
+  /** v2 (any-currency teams), deployed 3 Dec 2026. New stores use it; v1 stores keep working. */
+  teamFactory: opt("TEAM_FACTORY_ADDRESS", "0x6f99f61b3e7cad7e4bff2eb4e97ba0417cf9eefd") as Address,
   publicUrl: opt("PUBLIC_URL", "http://localhost:8787"),
   port: Number(opt("PORT", "8787")),
   dataDir: opt("DATA_DIR", "./data"),

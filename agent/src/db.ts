@@ -13,6 +13,7 @@ export type Business = {
   agent_id?: string | null; // ERC-8004 agent id of the store wallet
   owner_token: string; // secret the owner's browser and Telegram link use
   created_at: number;
+  version?: number; // 1: cNGN petty cash (ImprestPolicy); 2: any-currency team (ImprestTeam), limits in USD₮
 };
 
 export type Staff = {
@@ -26,6 +27,7 @@ export type Staff = {
   max_open: number;
   active: number;
   invite_token: string; // one-time Telegram link for this staff member
+  currency?: string; // v2: what this member is paid in (USDT, cNGN, IDRX, wBRL, …)
 };
 
 export type RequestStatus = "pending_approval" | "approved" | "paid" | "review" | "retired" | "rejected" | "failed";
@@ -54,6 +56,8 @@ export type PettyRequest = {
   created_at: number;
   paid_at: number | null;
   retired_at: number | null;
+  currency?: string | null; // v2: the advance's currency
+  usd_cost?: number | null; // v2: USD₮ the float spent on it
 };
 
 const SCHEMA = `
@@ -119,9 +123,15 @@ export function openDb(dataDir: string, file = "imprest.db"): DatabaseSync {
   db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
   db.exec(SCHEMA);
   // Columns added after the first live run; ignore "duplicate column" on databases that have them.
-  for (const col of ["receipt_reading TEXT", "review_reason TEXT", "receipt_ref TEXT", "bill_json TEXT"]) {
+  for (const col of ["receipt_reading TEXT", "review_reason TEXT", "receipt_ref TEXT", "bill_json TEXT", "currency TEXT", "usd_cost REAL"]) {
     try {
       db.exec(`ALTER TABLE requests ADD COLUMN ${col}`);
+    } catch {}
+  }
+  // v2 teams: the business records its rules version; each member has a payout currency.
+  for (const [t, col] of [["businesses", "version INTEGER NOT NULL DEFAULT 1"], ["staff", "currency TEXT NOT NULL DEFAULT 'cNGN'"]]) {
+    try {
+      db.exec(`ALTER TABLE ${t} ADD COLUMN ${col}`);
     } catch {}
   }
   // Rows written before onchain_id got a throwaway value held '' and blocked the next request.
