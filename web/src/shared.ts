@@ -28,18 +28,7 @@ export const teamAbi = parseAbi([
   "function teamDailyCap() view returns (uint128)",
 ]);
 
-/** Payout currencies a team member can pick (Textile's Celo corridors). Mirrors agent/src/currencies.ts. */
-export const CURRENCIES: Record<string, { name: string; prefix: string; country: string }> = {
-  USDT: { name: "USD₮", prefix: "$", country: "Anywhere" },
-  cNGN: { name: "cNGN", prefix: "₦", country: "Nigeria" },
-  IDRX: { name: "IDRX", prefix: "Rp", country: "Indonesia" },
-  wBRL: { name: "wBRL", prefix: "R$", country: "Brazil" },
-  wARS: { name: "wARS", prefix: "AR$", country: "Argentina" },
-  wMXN: { name: "wMXN", prefix: "MX$", country: "Mexico" },
-  wCOP: { name: "wCOP", prefix: "COL$", country: "Colombia" },
-};
-export const money = (code: string | null | undefined, n: number) => `${(CURRENCIES[code ?? ""] ?? CURRENCIES.cNGN).prefix}${n.toLocaleString("en-US", { maximumFractionDigits: 2 })}`;
-export const usd = (n: number) => money("USDT", n);
+export { CURRENCIES, PRESETS, money, usd } from "./content/currencies";
 
 export const units = (n: number) => BigInt(Math.round(n * 1_000_000));
 export const fromUnits = (u: bigint) => Number(u) / 1_000_000;
