@@ -255,3 +255,10 @@ test("v2 team: a USD₮ member is paid straight from the float, no quote", async
   assert.equal((call.args as any)[3], N(12));
   assert.equal((call.args as any)[5], "0x");
 });
+
+test("the indicative rate still works when Textile refuses for funds (it says what it would cost)", async () => {
+  const { indicativeRate } = await import("../src/engine.js");
+  const d = { quoteFor: async () => { throw new Error('Textile 400: {"code":"invalid_request","details":{"reason":"insufficient_funds","required":"17820000"}}'); } } as any;
+  const r = await indicativeRate(d, "0x0000000000000000000000000000000000000001", "wBRL");
+  assert.ok(r != null && Math.abs(r - 100 / 17.82) < 1e-9);
+});

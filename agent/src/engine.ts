@@ -82,7 +82,15 @@ export async function ask(d: Deps, staffId: number, text: string, category?: Cat
       costUsd = fromUnits((await d.quoteFor(b.policy as Address, currency(cur).address, units(cur, parsed.amount))).takerPays);
     } catch (e: any) {
       console.error(`[ask] quote failed:`, String(e?.message ?? e).slice(0, 300));
-      return { ok: false, message: /minimum/i.test(String(e?.message)) ? "That's below the smallest amount the exchange will convert (about $1). Ask for a little more." : "I couldn't get an exchange price just now. Try again in a minute." };
+      const msg = String(e?.message);
+      return {
+        ok: false,
+        message: /minimum/i.test(msg)
+          ? "That's below the smallest amount the exchange will convert (about $1). Ask for a little more."
+          : /insufficient_funds/.test(msg)
+            ? "The exchange won't price that amount yet: the team contract's USD₮ cushion is smaller than it. Ask for less, or ask the owner to top up the cushion."
+            : "I couldn't get an exchange price just now. Try again in a minute.",
+      };
     }
   }
   const verdict = v2 ? check(costUsd, limits, b.approval_over, (n) => money("USDT", n)) : check(parsed.amount, limits, b.approval_over);
@@ -413,7 +421,12 @@ export async function indicativeRate(d: Deps, team: Address, cur: string): Promi
     const perUsd = probe / fromUnits(q.takerPays);
     rateCache.set(cur, { perUsd, at: Date.now() });
     return perUsd;
-  } catch {
-    return null;
+  } catch (e: any) {
+    // Textile prices the trade even when it refuses for funds: "required" is the USD₮ it would cost.
+    const req = String(e?.message ?? "").match(/"required":"(\d+)"/)?.[1];
+    if (!req) return null;
+    const perUsd = probe / fromUnits(BigInt(req));
+    rateCache.set(cur, { perUsd, at: Date.now() });
+    return perUsd;
   }
 }
