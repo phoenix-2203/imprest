@@ -183,7 +183,7 @@ async function fundAndActivateView(me: any) {
   <div class=card>
     <ol class=steps>
       <li class=done>Team wallet created: <span class=mono>${esc(me.business.wallet)}</span></li>
-      <li class="${usdt > 0n ? "done" : "now"}">Add USD₮ on Celo to that address (from MiniPay, an exchange, or the hackathon faucet). Balance: <b>${fromUnits(usdt).toFixed(2)} USD₮</b> <a href=# id=refresh>refresh</a></li>
+      <li class="${usdt > 0n ? "done" : "now"}">Add USD₮ on Celo to that address (from an exchange or any Celo wallet). Balance: <b>${fromUnits(usdt).toFixed(2)} USD₮</b> <a href=# id=refresh>refresh</a></li>
       <li class="${usdt > 0n && celo >= 19 ? "now" : celo < 19 ? "now" : ""}">Add about <b>20 CELO</b> to the same address. Altana charges a one-time registration (about $1 in CELO, extra refunded) for your key and the agent's key. Balance: <b>${celo.toFixed(2)} CELO</b></li>
       <li class="${usdt > 0n && celo >= 19 ? "now" : ""}">Set your limits and switch the agent on.</li>
     </ol>
@@ -261,8 +261,10 @@ async function dashboardView(me: any) {
   );
   // Limits and the float are in dollars on v2; each advance is in the member's own currency.
   const cash = v2 ? usd : naira;
-  const amt = (r: any, n: number) => (v2 ? money(r.currency ?? "USDT", n) : naira(n));
-  const cost = (r: any) => (v2 ? (r.usd_cost ?? r.amount) : r.amount);
+  // Each request in its own currency (rows from before a switch to team rules are naira).
+  const amt = (r: any, n: number) => money(r.currency ?? "cNGN", n);
+  const dollars = (r: any) => (v2 && r.currency && r.currency !== "USDT" && r.usd_cost != null ? ` <span class=muted>≈ ${usd(r.usd_cost)}</span>` : "");
+  const cost = (r: any) => (v2 ? (r.currency ? (r.usd_cost ?? 0) : 0) : r.amount);
   const ids = await erc8004AgentCount(CELO, me.business.wallet).catch(() => 0n);
   const agentLink = me.business.agentId
     ? `Agent <b>#${esc(me.business.agentId)}</b> · <a href="${esc(agentPageUrl(42220, me.business.agentId) ?? "#")}" target=_blank>view on 8004scan</a>`
@@ -291,7 +293,7 @@ async function dashboardView(me: any) {
     <div class="imp-ow-kpis">
       <div><small>Open advances</small><b>${open.length}</b><span>${cash(open.reduce((s: number, r: any) => s + cost(r), 0))} waiting for receipts</span></div>
       <div><small>Needs you</small><b>${needs.length}</b><span>${needs.length ? "approvals and receipts below" : "nothing waiting"}</span></div>
-      <div><small>Staff</small><b>${me.staff.filter((s: any) => s.active).length}</b><span>${v2 ? "on the team" : "on the petty cash list"}</span></div>
+      <div><small>${v2 ? "Members" : "Staff"}</small><b>${me.staff.filter((s: any) => s.active).length}</b><span>${v2 ? "on the team" : "on the petty cash list"}</span></div>
     </div>
   </div>
   <div class="card imp-ow-needs">
@@ -301,7 +303,7 @@ async function dashboardView(me: any) {
         ? needs
             .map(
               (r: any) => `<div class="imp-ow-need">
-          <div><b>${esc(r.staff_name)} · ${amt(r, r.amount)}</b> <span class=muted>${esc(r.purpose)}</span><br>
+          <div><b>${esc(r.staff_name)} · ${amt(r, r.amount)}</b>${dollars(r)} <span class=muted>${esc(r.purpose)}</span><br>
           <span class="muted" style="font-size:.875rem">${
             r.status === "review"
               ? `Receipt to check: ${esc(r.review_reason ?? "")}${r.receipt_amount != null ? ` They say ${amt(r, r.receipt_amount)}.` : ""} ${r.receipt_path ? `<a href="/receipt/${esc(store.token)}/${r.id}" target=_blank>See the photo</a>` : ""}`
@@ -316,8 +318,8 @@ async function dashboardView(me: any) {
     <div id=needOut class=msg aria-live=polite></div>
   </div>
   <div class=card>
-    <h2>Store wallet</h2>
-    <p class=muted>Your float lives here. Top it up with USD₮ on the Celo network (from MiniPay or an exchange). Only your passkey can move it.</p>
+    <h2>${v2 ? "Team wallet" : "Store wallet"}</h2>
+    <p class=muted>Your float lives here. Top it up with USD₮ on the Celo network, from an exchange or any Celo wallet. Only your passkey can move it.</p>
     <p class=mono style="font-size:1rem">${esc(me.business.wallet)}</p>
     <button class=ghost data-copy="${esc(me.business.wallet)}">Copy address</button>
     <a class="btn ghost" href="https://celoscan.io/address/${esc(me.business.wallet)}" target=_blank>View on Celoscan</a>
@@ -327,11 +329,11 @@ async function dashboardView(me: any) {
     <h2>Get approvals on Telegram</h2>
     <p class=muted>Open this once on your phone so the agent can ask you before large payments and tell you about every payment.</p>
     <a class=btn href="${esc(me.business.ownerLink)}" target=_blank>Connect my Telegram</a>
-    <a class="btn ghost" href="/report/${esc(store.token)}/${month}" target=_blank>This month's petty cash book</a>
+    <a class="btn ghost" href="/report/${esc(store.token)}/${month}" target=_blank>This month's ${v2 ? "spending" : "petty cash"} book</a>
     <p class=muted style="font-size:.85rem;margin-top:.8rem">Open this dashboard on another device: <button class=ghost data-copy="${esc(`${location.origin}/owner.html#owner=${store.token}&wallet=${me.business.wallet}`)}">Copy private dashboard link</button> Keep it private: it shows your books (it can't move money; that needs your passkey).</p>
   </div>
   <div class=card>
-    <h2>Staff</h2>
+    <h2>${v2 ? "Members" : "Staff"}</h2>
     <table><thead><tr><th>Name</th><th>Wallet</th>${v2 ? "<th>Paid in</th>" : ""}<th>Per request</th><th>Per day</th><th>Change owed</th><th>Telegram</th><th></th></tr></thead><tbody>
     ${me.staff
       .filter((s: any) => s.active)
@@ -342,11 +344,11 @@ async function dashboardView(me: any) {
         <td><button class=ghost data-edit='${esc(JSON.stringify({ name: s.name, wallet: s.wallet, per: s.per_request, day: s.daily, currency: s.currency }))}'>Edit limits</button>
           <button class=danger data-remove="${s.id}" data-wallet="${esc(s.wallet)}">Remove</button></td></tr>`,
       )
-      .join("") || `<tr><td colspan=6 class=muted>No staff yet.</td></tr>`}
+      .join("") || `<tr><td colspan=8 class=muted>${v2 ? "No members yet. Add the first one below." : "No staff yet."}</td></tr>`}
     </tbody></table>
     <h2 style="margin-top:1.2rem" id=formTitle>Add someone</h2>
     <div class=row>
-      <div><label>Name</label><input id=sName placeholder="Tunde"></div>
+      <div><label>Name</label><input id=sName placeholder="e.g. Ana"></div>
       <div><label>Their Celo wallet</label><input id=sWallet placeholder="0x…"></div>
       ${v2 ? `<div><label>Paid in</label><select id=sCur>${Object.entries(CURRENCIES).map(([c, x]) => `<option value=${c}>${x.name} · ${x.country}</option>`).join("")}</select></div>` : ""}
       <div><label>Max per request (${v2 ? "$" : "₦"})</label><input id=sPer type=number value=${v2 ? 25 : 10000}></div>
@@ -360,7 +362,7 @@ async function dashboardView(me: any) {
     ${me.requests
       .map(
         (r: any) => `<tr><td>${new Date(r.created_at * 1000).toLocaleString("en-NG", { dateStyle: "short", timeStyle: "short" })}</td><td>${esc(r.staff_name)}</td>
-        <td>${esc(r.purpose)} <span class=muted>(${esc(r.category)})</span></td><td>${amt(r, r.amount)}${r.receipt_amount != null ? `<br><span class=muted>receipt ${amt(r, r.receipt_amount)}</span>` : ""}</td>
+        <td>${esc(r.purpose)} <span class=muted>(${esc(r.category)})</span></td><td>${amt(r, r.amount)}${dollars(r)}${r.receipt_amount != null ? `<br><span class=muted>receipt ${amt(r, r.receipt_amount)}</span>` : ""}</td>
         <td><span class="pill ${esc(r.status)}">${esc(r.status.replace("_", " "))}</span></td>
         <td>${txLink(r.pay_tx, "paid")} ${txLink(r.retire_tx, "retired")} ${r.receipt_path ? `<a href="/receipt/${esc(store.token)}/${r.id}" target=_blank>receipt</a>` : ""}</td></tr>`,
       )
@@ -388,7 +390,7 @@ async function dashboardView(me: any) {
   </div>` : ""}
   <div class=card>
     <h2>Move money out</h2>
-    <p class=muted>Send from the store wallet to any Celo address, e.g. your MiniPay. Needs your passkey.</p>
+    <p class=muted>Send from the team wallet to any Celo address, e.g. your own wallet. Needs your passkey.</p>
     <p style="font-size:.95rem">In the wallet: <b>${fromUnits(usdt).toFixed(4)} USD₮</b> · <b>${naira(fromUnits(cngn))} cNGN</b> · <b>${(Number(celoBal) / 1e18).toFixed(4)} CELO</b></p>
     <div class=row>
       <div><label>Token</label><select id=wToken><option value=USDT>USD₮</option><option value=cNGN>cNGN</option><option value=CELO>CELO</option></select></div>
