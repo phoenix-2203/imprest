@@ -42,7 +42,7 @@ async function tagged(hash: string): Promise<boolean | null> {
 const amountOf = (t: ProofTx) => {
   if (t.kind === "convert") return t.detail?.replace("->", "→").replace("USDT", "USD₮") ?? "";
   const a = amountIn(t.detail);
-  return a ? `${a.prefix}${a.n.toLocaleString("en-US", { maximumFractionDigits: 2 })}` : "";
+  return a ? `${a.prefix}${a.n.toLocaleString("en-US", { minimumFractionDigits: Number.isInteger(a.n) ? 0 : 2, maximumFractionDigits: 2 })}` : "";
 };
 const what = (t: ProofTx) => {
   if (t.kind === "disburse") return (t.detail ?? "").replace(AMOUNT_RE, "").trim();

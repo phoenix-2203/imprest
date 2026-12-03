@@ -66,5 +66,5 @@ export const sumsByCurrency = (details: (string | null)[]) => {
     const a = amountIn(d);
     if (a) sums.set(a.prefix, (sums.get(a.prefix) ?? 0) + a.n);
   }
-  return [...sums].map(([p, n]) => `${p}${n.toLocaleString("en-US", { maximumFractionDigits: 2 })}`).join(" · ") || "0";
+  return [...sums].map(([p, n]) => `${p}${n.toLocaleString("en-US", { minimumFractionDigits: Number.isInteger(n) ? 0 : 2, maximumFractionDigits: 2 })}`).join(" · ") || "0";
 };
