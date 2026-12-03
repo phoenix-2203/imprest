@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync, existsSync, chmodSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync, existsSync, chmodSync, renameSync } from "node:fs";
 import path from "node:path";
 import {
   CELO,
@@ -42,6 +42,16 @@ export function sessionPublicKey(wallet: string): { address: Address; publicKey:
   }
   const signer = signerFromPrivateKey(readFileSync(file, "utf8").trim() as Hex);
   return { address: signer.address, publicKey: signer.publicKey };
+}
+
+/**
+ * A fresh agent key for this wallet. Altana's KeyStore never re-registers a key once it has been
+ * revoked, so switching the agent on again after a revoke needs a new one. The old file is kept, renamed.
+ */
+export function rotateSessionKey(wallet: string): { address: Address; publicKey: Hex } {
+  const file = keyFile(wallet);
+  if (existsSync(file)) renameSync(file, `${file}.retired-${Date.now()}`);
+  return sessionPublicKey(wallet);
 }
 
 export function loadSession(wallet: string, sessionJson: string): Session {

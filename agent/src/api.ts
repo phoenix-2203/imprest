@@ -20,6 +20,8 @@ export type ApiDeps = {
   sessionKey(wallet: Address): { address: Address; publicKey: string };
   /** Reads factory.policyOf(wallet) on chain. */
   policyOf(wallet: Address): Promise<Address>;
+  /** A new agent key for this wallet (the old one was revoked, and the KeyStore won't take it again). */
+  rotateKey?(wallet: Address): { address: Address; publicKey: string };
   /** v2: reads teamFactory.teamOf(wallet) on chain. */
   teamOf?(wallet: Address): Promise<Address>;
   /** The bot's owner decisions (they also message the staff member). Falls back to the bare engine. */
@@ -84,12 +86,22 @@ export function makeApi(d: ApiDeps): Hono {
     return c.body(b.session_json, 200, { "content-type": "application/json" });
   });
 
+  /** Only while the agent is off: the old key may be revoked on chain, and a revoked key can't be granted again. */
+  app.post("/api/me/new-key", (c) => {
+    const b = owner(c);
+    if (!b) return c.json({ error: "unknown owner" }, 401);
+    if (b.session_json) return c.json({ error: "Revoke the agent first." }, 409);
+    if (!d.rotateKey) return c.json({ error: "not supported" }, 501);
+    return c.json({ sessionKey: d.rotateKey(b.wallet as Address) });
+  });
+
   /** The owner's browser revoked the agent's key; the revoke transaction goes on the public ledger. */
   app.post("/api/me/revoked", async (c) => {
     const b = owner(c);
     if (!b) return c.json({ error: "unknown owner" }, 401);
     const { hash } = await c.req.json<{ hash?: string }>().catch(() => ({ hash: undefined }));
     db.prepare("UPDATE businesses SET session_json = NULL WHERE id = ?").run(b.id);
+    d.rotateKey?.(b.wallet as Address); // the revoked key can't be granted again
     if (hash && /^0x[0-9a-fA-F]{64}$/.test(hash)) {
       db.prepare("INSERT OR IGNORE INTO txlog (hash, business_id, kind, detail, counterparty, team, created_at) VALUES (?, ?, 'revoke', 'agent key revoked by the owner', NULL, ?, ?)").run(
         hash,

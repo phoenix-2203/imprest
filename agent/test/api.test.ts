@@ -92,3 +92,14 @@ test("a v1 store not yet switched on can move to v2 team rules; a live one can't
   const live = await a.request("/api/me", { ...json({ upgrade: true }, b2.ownerToken), method: "PATCH" });
   assert.equal(live.status, 409);
 });
+
+test("a fresh agent key only while the agent is off", async () => {
+  const db = openDb("/tmp", ":memory:");
+  const fresh = { address: "0x00000000000000000000000000000000000000d2" as const, publicKey: "0x1234" };
+  const a = makeApi({ engine: { db } as unknown as Deps, botUsername: "ImprestBot", dataDir: "/tmp", sessionKey: () => KEY, rotateKey: () => fresh, policyOf: async () => POLICY });
+  const biz = (await (await a.request("/api/businesses", json({ name: "Re Store", wallet: WALLET }))).json()) as any;
+  const r = (await (await a.request("/api/me/new-key", json({}, biz.ownerToken))).json()) as any;
+  assert.equal(r.sessionKey.publicKey, "0x1234");
+  await a.request("/api/me/session", json({ session: { walletAddress: WALLET, publicKey: KEY.publicKey } }, biz.ownerToken));
+  assert.equal((await a.request("/api/me/new-key", json({}, biz.ownerToken))).status, 409);
+});

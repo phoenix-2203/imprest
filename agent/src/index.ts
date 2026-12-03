@@ -6,7 +6,7 @@ import { openDb } from "./db.js";
 import { liveDeps } from "./live.js";
 import { makeBot } from "./bot.js";
 import { makeApi } from "./api.js";
-import { sessionPublicKey } from "./altana.js";
+import { rotateSessionKey, sessionPublicKey } from "./altana.js";
 import { factoryAbi, publicClient, teamFactoryAbi } from "./chain.js";
 
 const db = openDb(config.dataDir);
@@ -19,6 +19,7 @@ const app = makeApi({
   botUsername: me.username ?? "",
   dataDir: config.dataDir,
   sessionKey: (wallet) => sessionPublicKey(wallet),
+  rotateKey: (wallet) => rotateSessionKey(wallet),
   hooks: bot.hooks,
   teamOf: (wallet: Address) => publicClient.readContract({ address: config.teamFactory, abi: teamFactoryAbi, functionName: "teamOf", args: [wallet] }),
   policyOf: (wallet: Address) => publicClient.readContract({ address: config.factory(), abi: factoryAbi, functionName: "policyOf", args: [wallet] }),
