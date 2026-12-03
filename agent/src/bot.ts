@@ -20,7 +20,16 @@ const returnButton = (invite: string, owed: number) =>
     : undefined;
 const tx = (h?: string | null) => (h ? `https://celoscan.io/tx/${h}` : "");
 
-export function makeBot(deps: Deps): Bot {
+/** Days left on the agent's session key, from the stored session (null when there is none). */
+export function keyDaysLeft(b: Business): number | null {
+  if (!b.session_json) return null;
+  const exp = Number(JSON.parse(b.session_json).expiry);
+  return Number.isFinite(exp) && exp > 0 ? Math.floor((exp - Date.now() / 1000) / 86400) : null;
+}
+
+export type BotHooks = { decide(id: number, approve: boolean): Promise<Outcome>; receipt(id: number, accept: boolean): Promise<Outcome> };
+
+export function makeBot(deps: Deps): Bot & { hooks: BotHooks } {
   const db = deps.db;
   const bot = new Bot(config.telegramToken());
 
@@ -161,6 +170,31 @@ export function makeBot(deps: Deps): Bot {
     return ctx.reply(text, { link_preview_options: { is_disabled: true }, reply_markup: ownerMenu() });
   });
 
+  /** The owner's decision on a request, from Telegram or the web: pay or decline, tell the staff member, log it. */
+  async function ownerDecides(id: number, approve: boolean): Promise<Outcome> {
+    const r = getRequest(deps, id);
+    if (!r) return { ok: false, message: "No such request." };
+    const out = await decide(deps, id, approve);
+    const s = staffById(r.staff_id);
+    if (out.ok && s.tg_id) await bot.api.sendMessage(s.tg_id, approve ? out.message : `The owner declined ₦${fmt(r.amount)} for ${r.purpose}.`).catch(() => {});
+    await afterOutcome(out.request, out);
+    return out;
+  }
+
+  /** The owner's call on a doubtful receipt, from Telegram or the web. */
+  async function ownerDecidesReceipt(id: number, accept: boolean): Promise<Outcome> {
+    const r = getRequest(deps, id);
+    if (!r) return { ok: false, message: "No such request." };
+    const out = await decideReceipt(deps, id, accept);
+    const s = staffById(r.staff_id);
+    if (out.ok && s.tg_id)
+      await bot.api
+        .sendMessage(s.tg_id, accept ? `The owner accepted your receipt. ${out.message}` : `The owner rejected your receipt for ₦${fmt(r.amount)} ${r.purpose}. Send the right one.`)
+        .catch(() => {});
+    await afterOutcome(out.request, out);
+    return out;
+  }
+
   bot.callbackQuery(/^dec:(\d+):(y|n)$/, async (ctx) => {
     const id = Number(ctx.match[1]);
     const r = getRequest(deps, id);
@@ -168,10 +202,7 @@ export function makeBot(deps: Deps): Bot {
     if (!r || !b || b.owner_tg_id !== String(ctx.from.id)) return ctx.answerCallbackQuery({ text: "Not yours to decide." });
     await ctx.answerCallbackQuery({ text: ctx.match[2] === "y" ? "Paying…" : "Declined" });
     await ctx.editMessageReplyMarkup().catch(() => {});
-    const out = await decide(deps, id, ctx.match[2] === "y");
-    const s = staffById(r.staff_id);
-    if (s.tg_id) await bot.api.sendMessage(s.tg_id, ctx.match[2] === "y" ? out.message : `The owner declined ₦${fmt(r.amount)} for ${r.purpose}.`).catch(() => {});
-    await afterOutcome(out.request, out);
+    await ownerDecides(id, ctx.match[2] === "y");
   });
 
   bot.callbackQuery(/^rcpt:(\d+):(y|n)$/, async (ctx) => {
@@ -181,13 +212,7 @@ export function makeBot(deps: Deps): Bot {
     if (!r || !b || b.owner_tg_id !== String(ctx.from.id)) return ctx.answerCallbackQuery({ text: "Not yours to decide." });
     await ctx.answerCallbackQuery({ text: ctx.match[2] === "y" ? "Retiring…" : "Rejected" });
     await ctx.editMessageReplyMarkup().catch(() => {});
-    const out = await decideReceipt(deps, id, ctx.match[2] === "y");
-    const s = staffById(r.staff_id);
-    if (s.tg_id)
-      await bot.api
-        .sendMessage(s.tg_id, ctx.match[2] === "y" ? `The owner accepted your receipt. ${out.message}` : `The owner rejected your receipt for ₦${fmt(r.amount)} ${r.purpose}. Send the right one.`)
-        .catch(() => {});
-    await afterOutcome(out.request, out);
+    await ownerDecidesReceipt(id, ctx.match[2] === "y");
   });
 
   async function saveReceipt(ctx: Context): Promise<{ file: string; bytes: Uint8Array }> {
@@ -270,6 +295,19 @@ export function makeBot(deps: Deps): Bot {
         console.error(`[change scan] ${b.name}:`, String(e?.shortMessage ?? e?.message ?? e).slice(0, 160));
       }
     }
+    // Warn the owner (once a day) when the agent's 30-day key has 3 days or less left.
+    db.exec("CREATE TABLE IF NOT EXISTS expiry_warnings (business_id INTEGER, day TEXT, PRIMARY KEY (business_id, day))");
+    for (const b of live) {
+      const left = keyDaysLeft(b);
+      if (left == null || left > 3 || !b.owner_tg_id) continue;
+      if (!db.prepare("INSERT OR IGNORE INTO expiry_warnings (business_id, day) VALUES (?, ?)").run(b.id, new Date().toISOString().slice(0, 10)).changes) continue;
+      await tellOwner(
+        b,
+        left <= 0
+          ? `The agent's key for ${b.name} has expired, so it can't pay anyone. Switch it on again from the owner page: ${config.publicUrl}/owner.html`
+          : `The agent's key for ${b.name} expires in ${left} day${left === 1 ? "" : "s"}. Switch it on again from the owner page before then so payouts don't stop: ${config.publicUrl}/owner.html`,
+      );
+    }
     const t = new Date(Date.now() + 3600_000); // Lagos time
     if (t.getUTCDay() !== 1 || t.getUTCHours() !== 8) return;
     db.exec("CREATE TABLE IF NOT EXISTS summaries (business_id INTEGER, week TEXT, PRIMARY KEY (business_id, week))");
@@ -294,5 +332,5 @@ export function makeBot(deps: Deps): Bot {
   }
   setInterval(() => void tick(), 5 * 60_000);
   setTimeout(() => void tick(), 20_000);
-  return bot;
+  return Object.assign(bot, { hooks: { decide: ownerDecides, receipt: ownerDecidesReceipt } });
 }
