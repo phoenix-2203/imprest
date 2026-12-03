@@ -76,12 +76,14 @@ export async function ask(d: Deps, staffId: number, text: string, category?: Cat
   const v2 = b.version === 2;
   const cur = v2 ? (s.currency ?? "USDT") : "cNGN";
   let costUsd = parsed.amount;
+  let firm: FirmQuote | null = null;
   if (v2 && cur !== "USDT") {
     if (!d.quoteFor) return { ok: false, message: "Currency conversion isn't available right now. Try again shortly." };
     try {
-      costUsd = fromUnits((await d.quoteFor(b.wallet as Address, currency(cur).address, units(cur, parsed.amount))).takerPays);
+      firm = await d.quoteFor(b.wallet as Address, currency(cur).address, units(cur, parsed.amount));
+      costUsd = fromUnits(firm.takerPays);
     } catch (e: any) {
-      console.error(`[ask] quote failed:`, String(e?.message ?? e).slice(0, 300));
+      console.error(`[ask] quote failed:`, String(e?.message ?? e).slice(0, 1200));
       const msg = String(e?.message);
       return {
         ok: false,
@@ -108,6 +110,9 @@ export async function ask(d: Deps, staffId: number, text: string, category?: Cat
     )
     .run(b.id, s.id, parsed.amount, parsed.purpose, parsed.category, status, tempId(), created, v2 ? cur : null, v2 ? costUsd : null);
   const id = Number(info.lastInsertRowid);
+  // The price the limits were checked against is the one we pay with, while it's still valid:
+  // one quote per request (Textile holds the float's dollars for each quote it gives).
+  if (firm) heldQuotes.set(id, firm);
   d.db
     .prepare("UPDATE requests SET onchain_id = ?, memo = ? WHERE id = ?")
     .run(onchainId(b.wallet, id, created), memoHash(s.wallet, parsed.amount, parsed.purpose, parsed.category), id);
@@ -270,6 +275,9 @@ export async function payBill(d: Deps, requestId: number): Promise<Outcome> {
  * inside one atomic batch: mark → approve → swap → reset approval → advance. The contract measures
  * the USD₮ the float really spent between mark and advance and counts it against every limit.
  */
+/** Quotes taken when a request was checked, reused to pay it (request id → quote). */
+const heldQuotes = new Map<number, FirmQuote>();
+
 export async function payTeam(d: Deps, requestId: number): Promise<Outcome> {
   const r = getRequest(d, requestId)!;
   const b = getBusiness(d, r.business_id);
@@ -283,7 +291,9 @@ export async function payTeam(d: Deps, requestId: number): Promise<Outcome> {
     const team = b.policy as Address;
     const calls: { to: Address; data: Hex; value: bigint }[] = [];
     if (cur !== "USDT") {
-      q = await d.quoteFor!(b.wallet as Address, c.address, amount);
+      const held = heldQuotes.get(requestId);
+      heldQuotes.delete(requestId);
+      q = held && held.buyAmount === amount && held.expiresAt - Date.now() > 8_000 ? held : await d.quoteFor!(b.wallet as Address, c.address, amount);
       if (Date.now() >= q.expiresAt) throw new Error("Quote expired before we could use it");
       // The quote's price plus room for network fees paid in USD₮ inside the same batch.
       maxUsd = q.takerPays + q.takerPays / 50n + 50_000n;
@@ -303,7 +313,7 @@ export async function payTeam(d: Deps, requestId: number): Promise<Outcome> {
     };
   } catch (e: any) {
     const raw = String(e?.message ?? e);
-    console.error(`[pay v2] request #${requestId} failed:`, raw.slice(0, 600));
+    console.error(`[pay v2] request #${requestId} failed:`, raw.slice(0, 1200));
     const short = raw.match(/"required":"(\d+)","available":"(\d+)"/);
     const note = /OverRequestCap|OverMemberDailyCap|OverTeamDailyCap/.test(raw)
       ? "The price moved and this now goes over a limit you set. Ask again for a little less, or raise the limit."

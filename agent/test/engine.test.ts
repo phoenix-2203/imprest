@@ -230,6 +230,7 @@ test("v2 team: member is paid in their own currency through the team contract, l
   const out = await ask(deps, 1, "8000 venue deposit");
   assert.equal(out.request?.status, "paid");
   assert.equal(asked[0], 8_000_000_000n); // ₦8,000 in cNGN base units
+  assert.equal(asked.length, 1); // one quote per request: the checked price is the one paid
   // The float is the taker (Textile checks its own dollars), and one batch: mark, approve, swap, reset, advance.
   const biz = deps.db.prepare("SELECT wallet, policy FROM businesses").get() as { wallet: string; policy: string };
   assert.equal(takers[0], biz.wallet);
