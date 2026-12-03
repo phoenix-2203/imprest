@@ -34,5 +34,24 @@ export function fromBase(code: string, base: bigint): number {
 /** "$40", "₦8,000", "Rp150,000", "R$ 120.50". */
 export function money(code: string, amount: number): string {
   const c = currency(code);
-  return `${c.prefix}${amount.toLocaleString("en-US", { maximumFractionDigits: 2 })}`;
+  return `${c.prefix}${amount.toLocaleString("en-US", { minimumFractionDigits: Number.isInteger(amount) ? 0 : 2, maximumFractionDigits: 2 })}`;
 }
+
+/** A request's own currency: v2 rows carry one; rows from before (v1 stores) are naira. */
+export const reqCur = (r: { currency?: string | null }) => r.currency ?? "cNGN";
+export const reqMoney = (r: { currency?: string | null }, n: number) => money(reqCur(r), n);
+/** A store's limits and approval amount: dollars on v2 teams, naira on v1 stores. */
+export const limitMoney = (b: { version?: number }, n: number) => money(b.version === 2 ? "USDT" : "cNGN", n);
+/** What a member is paid in. */
+export const memberCur = (b: { version?: number }, s: { currency?: string | null }) => (b.version === 2 ? (s.currency ?? "USDT") : "cNGN");
+
+/** Quick amounts for the chat menu, in each currency's own units. */
+export const PRESETS: Record<string, number[]> = {
+  USDT: [5, 10, 20, 50],
+  cNGN: [2000, 5000, 10000, 20000],
+  IDRX: [50000, 100000, 250000, 500000],
+  wBRL: [20, 50, 100, 200],
+  wARS: [5000, 10000, 20000, 50000],
+  wMXN: [100, 200, 500, 1000],
+  wCOP: [20000, 50000, 100000, 200000],
+};
