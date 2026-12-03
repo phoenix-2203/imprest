@@ -104,7 +104,10 @@ export function likelyTotal(text: string): number | null {
   if (nums.length) return Math.max(...nums);
   // Last resort: a money-formatted figure like 2,000.00 anywhere in the text.
   const money = [...text.matchAll(/\b(\d{1,3}(?:,\d{3})+\.\d{2})\b/g)].map((m) => toNum(m[1])).filter(sane);
-  return money.length ? Math.max(...money) : null;
+  if (money.length) return Math.max(...money);
+  // Transfer-success screens often print the amount bare, e.g. "1500.00" (the staff member confirms it next).
+  const bare = [...text.matchAll(/(?<![\d.,])(\d{2,7}\.\d{2})(?![\d,])/g)].map((m) => toNum(m[1])).filter(sane);
+  return bare.length ? Math.max(...bare) : null;
 }
 
 // ---------------------------------------------------------------- the receipt's own reference
@@ -142,13 +145,13 @@ const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "
 const iso = (y: number, m: number, d: number) =>
   y > 2000 && m >= 1 && m <= 12 && d >= 1 && d <= 31 ? `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}` : null;
 
-/** First date on the receipt: "Nov 23,2026", "28 Nov 2026", "23/11/2026" (day first, as in Nigeria), "2026-11-23". */
+/** First date on the receipt: "Dec 3rd, 2026", "Nov 23,2026", "28 Nov 2026", "23/11/2026" (day first, as in Nigeria), "2026-11-23". */
 export function dateFromText(text: string): string | null {
   let m = text.match(/\b(\d{4})-(\d{1,2})-(\d{1,2})\b/);
   if (m) return iso(+m[1], +m[2], +m[3]);
-  m = text.match(/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s*(\d{1,2}),?\s*(\d{4})\b/i);
+  m = text.match(/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s*(\d{1,2})(?:st|nd|rd|th)?,?\s*(\d{4})\b/i);
   if (m) return iso(+m[3], MONTHS.indexOf(m[1].toLowerCase()) + 1, +m[2]);
-  m = text.match(/\b(\d{1,2})\s*(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?,?\s*(\d{4})\b/i);
+  m = text.match(/\b(\d{1,2})(?:st|nd|rd|th)?\s*(?:of\s+)?(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?,?\s*(\d{4})\b/i);
   if (m) return iso(+m[3], MONTHS.indexOf(m[2].toLowerCase()) + 1, +m[1]);
   m = text.match(/\b(\d{1,2})[\/.](\d{1,2})[\/.](\d{4})\b/);
   if (m) return iso(+m[3], +m[2], +m[1]);

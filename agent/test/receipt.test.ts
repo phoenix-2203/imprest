@@ -96,3 +96,10 @@ test("a cropped slip: amount still read, missing date goes to the owner", () => 
   assert.equal(v.action, "review");
   assert.match((v as any).reason, /date/);
 });
+
+test("reads OPay-style dates with ordinals and bare transfer amounts", async () => {
+  const { dateFromText, likelyTotal } = await import("../src/receipt.js");
+  assert.equal(dateFromText("Successful\nDec 3rd, 2026 02:30:27"), "2026-12-03");
+  assert.equal(dateFromText("on 21st Nov 2026"), "2026-11-21");
+  assert.equal(likelyTotal("Transfer successful\n1500.00\nThe recipient account is expected to be credited"), 1500);
+});
