@@ -50,7 +50,7 @@ export function chrome(active: string, opts: { nav?: boolean; footer?: boolean }
     const footer = document.createElement("footer");
     footer.className = "imp-footer";
     footer.innerHTML = `<div class="imp-wrap imp-footer__row">
-      <p style="margin:0">Imprest · petty cash that keeps its own books · built on Celo</p>
+      <p style="margin:0">Imprest · one dollar float, every member paid in their own money · built on Celo</p>
       <nav aria-label="Footer">
         <a href="/proof.html">Every transaction</a>
         <a href="https://github.com/phoenix-2203/imprest" target="_blank" rel="noopener">GitHub</a>

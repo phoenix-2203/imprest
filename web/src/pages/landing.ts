@@ -5,6 +5,7 @@ import { api } from "../api";
 import { FACTS, agentPage } from "../content/facts";
 import { LIVE } from "../content/corridors";
 import { addrA, bindCopy, esc, naira, txA } from "../ui/money";
+import { usd } from "../content/currencies";
 import { stamp } from "../ui/stamp";
 import { reduced, whenSeen } from "../ui/motion";
 import { caseStudyHtml, getProof, identityHtml, tractionHtml, type Proof } from "../ui/traction";
@@ -20,7 +21,7 @@ const STAGES = [
   `<div class="imp-stage"><ul class="imp-checks" data-tick><li>Ana is on the team, paid in wBRL</li><li>R$120 ≈ $21.80, under her $50 limit</li><li>$78.20 left for her today</li><li>No advance waiting for proof</li></ul><p class="imp-stage__pay"><span class="imp-money imp-money--lg"><span class="imp-hl">R$120</span></span> wBRL to Ana's wallet ${stamp("paid", { lg: true, press: true })}</p></div>`,
   `<div class="imp-stage imp-stage--receipt"><div class="imp-slip imp-stage__slip"><b>PAID ON CELO</b><span>29 Nov 2026 · 14:32</span><span>Ana → studio.eth</span><span class="imp-stage__total">TOTAL <b>R$112</b></span><span class="imp-mono imp-small">tx 0x9f21…c4e0</span></div><div><p>Read: <b>R$112</b> to a vendor, after the advance, from Ana's wallet.</p>${stamp("retired", { lg: true, press: true })}<p class="imp-muted imp-small">R$8 change to come back. That transaction can't close another advance.</p></div></div>`,
   `<div class="imp-stage"><table class="imp-ledger imp-ledger--mini"><thead><tr><th>Date</th><th>Who · what</th><th class="imp-r">Paid</th><th class="imp-r">USD₮</th></tr></thead><tbody>
-    <tr data-write><td>27 Nov</td><td>Tunde · generator diesel</td><td class="imp-r">${naira(40000)}</td><td class="imp-r">$27.60</td></tr>
+    <tr data-write><td>27 Nov</td><td>Tunde · meetup tickets</td><td class="imp-r">${naira(40000)}</td><td class="imp-r">$27.60</td></tr>
     <tr data-write><td>28 Nov</td><td>Putri · coworking pass</td><td class="imp-r">Rp250,000</td><td class="imp-r">$15.70</td></tr>
     <tr data-write><td>29 Nov</td><td>Ana · design assets</td><td class="imp-r">R$120</td><td class="imp-r">$21.80</td></tr></tbody>
     <tfoot><tr><td colspan="3">November</td><td class="imp-r">$65.10</td></tr></tfoot></table>
@@ -73,8 +74,8 @@ type Step = { said: string; ok: boolean; status: string | null; reply: string; r
         out.innerHTML = `<p class="imp-eyebrow" style="margin-bottom:.75rem">Demo team · no real members</p>
           <ol class="imp-fiddle__log">${r.steps
             .map(
-              (s) => `<li><p class="imp-fiddle__said"><span class="imp-muted">Tunde:</span> ${esc(s.said)}</p>
-                ${s.read ? `<p class="imp-fiddle__read imp-small imp-muted">Read from the receipt: ${s.read.amount != null ? naira(s.read.amount) : "no amount"}${s.read.reference ? ` · reference <span class="imp-mono">${esc(s.read.reference.slice(0, 6))}…${esc(s.read.reference.slice(-6))}</span>` : ""}</p>` : ""}
+              (s) => `<li><p class="imp-fiddle__said"><span class="imp-muted">Alex:</span> ${esc(s.said)}</p>
+                ${s.read ? `<p class="imp-fiddle__read imp-small imp-muted">Read from the receipt: ${s.read.amount != null ? usd(s.read.amount) : "no amount"}${s.read.reference ? ` · reference <span class="imp-mono">${esc(s.read.reference.slice(0, 6))}…${esc(s.read.reference.slice(-6))}</span>` : ""}</p>` : ""}
                 <p class="imp-fiddle__reply"><span class="imp-muted">Imprest:</span> ${esc(s.reply)} ${s.ok && s.status === "paid" ? stamp("paid") : ""}</p></li>`,
             )
             .join("")}</ol>
