@@ -12,7 +12,7 @@ const store = {
   get wallet() { return localStorage.getItem("imprest.wallet") ?? ""; },
   set wallet(v: string) { localStorage.setItem("imprest.wallet", v); },
 };
-let cfg: { factory: Address; bot: string };
+let cfg: { factory: Address; bot: string; bills?: boolean };
 let admin: { wallet: { address: Address }; signer: Signer } | null = null;
 
 /** Same scope as agent/src/permissions.ts: convert USD₮ and pay through the policy. Nothing else. */
@@ -340,11 +340,11 @@ async function dashboardView(me: any) {
     <p class=muted>Your store wallet is registered as an agent on Celo's ERC-8004 registry, so anyone can look it up before dealing with it.</p>
     <p>${agentLink}</p>
   </div>
-  <div class=card>
+  ${cfg.bills ? `<div class=card>
     <h2>Bills: airtime and light</h2>
     <p class=muted>Staff can buy airtime and prepaid electricity from the Telegram menu. The float pays the biller directly through AbaPay in USD₮, inside the same limits, approval amount and daily USD₮ cap as cash. The biller's confirmation is the receipt.</p>
     <div id=billsBox class=muted>Checking…</div><div id=billsOut class=msg></div>
-  </div>
+  </div>` : ""}
   <div class=card>
     <h2>Move money out</h2>
     <p class=muted>Send from the store wallet to any Celo address, e.g. your MiniPay. Needs your passkey.</p>
@@ -449,6 +449,7 @@ async function dashboardView(me: any) {
   // Bills need the agent's key to be allowed to sign USD₮ payment authorisations (ERC-1271, checked by the token).
   void (async () => {
     const box = $("#billsBox");
+    if (!box) return;
     if (!me.business.live) return (box.textContent = "Switch the agent on first.");
     const stored = await api("/api/me/session-json", { token: store.token }).catch(() => null);
     if (!stored) return (box.textContent = "Switch the agent on first.");

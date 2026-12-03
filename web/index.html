@@ -31,10 +31,10 @@
               <a class="imp-btn imp-btn--ghost imp-btn--lg" href="#fiddle">Try to fiddle it →</a>
             </div>
             <ul class="imp-rails" aria-label="Built on">
-              <li>Celo</li><li>Textile FX</li><li>Altana</li><li>Tether</li><li>AbaPay</li>
+              <li>Celo</li><li>Textile FX</li><li>Altana</li><li>Tether</li><li>Chainstack</li>
             </ul>
           </div>
-          <div class="imp-herostage" role="img" aria-label="Example owner app: a $412.60 dollar float, a request from Bisi waiting for approval, and today's payouts to Tunde and Kemi plus an airtime bill.">
+          <div class="imp-herostage" role="img" aria-label="Example owner app: a $412.60 dollar float, a request from Bisi waiting for approval, and today's payouts to Tunde, Kemi and Ada.">
             <span class="imp-tag imp-herostage__tag">Example</span>
             <div class="imp-floatcard imp-herostage__card" aria-hidden="true">
               <div class="imp-herostage__cardtop"><span class="imp-herostage__chip"></span><span class="imp-mono">FLOAT · ADE STORES</span></div>
@@ -50,7 +50,7 @@
                 <p class="imp-device__lbl">Today</p>
                 <div class="imp-device__row"><span class="imp-av imp-av--g">T</span><div><b>Tunde · ₦8,000</b><small>diesel · receipt ₦7,850</small></div><span class="imp-pillst imp-pillst--ok">Retired</span></div>
                 <div class="imp-device__row"><span class="imp-av imp-av--b">K</span><div><b>Kemi · ₦2,500</b><small>transport · 2h ago</small></div><span class="imp-pillst imp-pillst--wait">Open</span></div>
-                <div class="imp-device__row"><span class="imp-av imp-av--p">A</span><div><b>Airtime · ₦1,000</b><small>paid to the biller</small></div><span class="imp-pillst imp-pillst--ok">Paid</span></div>
+                <div class="imp-device__row"><span class="imp-av imp-av--p">A</span><div><b>Ada · ₦4,500</b><small>printer ink · receipt ₦4,500</small></div><span class="imp-pillst imp-pillst--ok">Retired</span></div>
               </div>
             </div>
             <div class="imp-float imp-float--1" aria-hidden="true"><b>✓ Paid ₦8,000</b><small>to Tunde's wallet</small></div>
@@ -166,7 +166,6 @@
                 <dt>Allowed calls</dt><dd>Approve USD₮, swap on the Textile reactor, and <code>disburse</code> / <code>retire</code> on your contract. Nothing else, not even a plain transfer.</dd>
                 <dt>Expiry</dt><dd>7, 30 or 90 days, chosen by you. Then it stops on its own until you switch it on again; you get a warning 3 days before.</dd>
                 <dt>Revoke</dt><dd>One transaction from your passkey, on the owner page. Your money stays in your wallet.</dd>
-                <dt>Bills</dt><dd>Airtime and prepaid light, paid to the biller over x402, inside the same cap.</dd>
               </dl>
             </article>
           </div>
@@ -198,7 +197,7 @@
           <div><p class="imp-eyebrow">Questions</p><h2 id="faq-title">What owners ask first.</h2></div>
           <div class="imp-faq">
             <details><summary>What if a receipt is faked?</summary><div><p>A carefully edited receipt can't be caught by reading it. So Imprest makes fraud <b>small, slow and visible</b> instead: each person's exposure is capped on Celo, one receipt closes only one advance, nobody gets a second advance before retiring the first, every retired receipt goes to your phone, and every payout is on a public ledger.</p></div></details>
-            <details><summary>Do my staff need crypto?</summary><div><p>They need a Celo wallet address; MiniPay, built into Opera Mini, is the simplest. They're paid in a local-currency stablecoin (cNGN in Nigeria, the first live corridor) that they can pay vendors with directly, and bills such as airtime and prepaid electricity can be paid from the float with no cash at all. Cashing out to a bank account is on our roadmap, as Textile's ramps reach Celo.</p></div></details>
+            <details><summary>Do my staff need crypto?</summary><div><p>They need a Celo wallet address; MiniPay, built into Opera Mini, is the simplest. They're paid in a local-currency stablecoin (cNGN in Nigeria, the first live corridor) that they can pay vendors with directly. Cashing out to a bank account is on our roadmap, as Textile's ramps reach Celo.</p></div></details>
             <details><summary>Can I stop it?</summary><div><p>Yes, any time. “Revoke the agent now” on your owner page is one transaction from your passkey; after it the agent can't convert or pay anything. Removing a staff member is also one transaction. The money never leaves your wallet unless you send it.</p></div></details>
             <details><summary>What does it cost?</summary><div><p>No subscription during the hackathon. You pay network fees (cents, in USD₮), Textile's exchange spread when the float converts, a one-time Altana registration in CELO when you switch the agent on, and $0.01 per transaction for the independent x402 check.</p></div></details>
             <details><summary>Who holds the money?</summary><div><p>You do. The float sits in a smart wallet only your passkey controls. Imprest's agent holds a limited, expiring key; we never hold your funds.</p></div></details>

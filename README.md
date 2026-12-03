@@ -38,9 +38,8 @@ Owner (Telegram / web)      approve big requests · accept/reject doubtful recei
 | **Textile FX** | When the float is short of cNGN, the agent takes a firm RFQ quote and runs approve exact amount → swap → reset approval as one atomic batch. Refuses quotes from an unknown reactor. Requests below Textile's minimum buy the minimum; the rest stays in the float. |
 | **Receipt checks** | OCR, then rules: the amount must be on the receipt and match what staff typed, can't exceed the advance, must have a date on or after the advance, must look like a receipt (shop/recipient, date, reference, payment words). One receipt, one advance: its NIBSS session ID / reference can't retire a second advance. Anything doubtful goes to the owner with the photo. |
 | **x402 on buy** | After every payout and retirement the agent pays $0.01 (USD₮) to Chainstack on buy to confirm the transaction onchain, independently of its own RPC. |
-| **Bills, no cash at all** | Staff tap 📱 airtime or 💡 light in Telegram, confirm, and the float pays the biller over **x402** (AbaPay, USD₮ on Celo, signed by the agent's session key). Same limits and owner approval; the biller's confirmation (and meter token) is the receipt. |
 | **Petty cash book** | Month-end HTML/CSV: every advance, what the receipts support, change owed back, what's still open, each line linked to Celo. |
-| **Proof page** | Every transaction we sent (conversions, payouts, retirements, bills, revokes), our own tests labelled `team`, x402-confirmed ones marked; each visitor's browser checks the attribution tag itself. |
+| **Proof page** | Every transaction we sent (conversions, payouts, retirements, revokes), our own tests labelled `team`, x402-confirmed ones marked; each visitor's browser checks the attribution tag itself. |
 | **Owner dashboard** | Float, today's spend against the team cap, a *Needs you* queue to approve requests and accept or reject doubtful receipts from the web (staff are told on Telegram), agent key days left with a Telegram warning 3 days before expiry, one-tap revoke. |
 | **Staff app** | Phone-first web app (works inside MiniPay): ask, see the rule checks, snap the receipt, confirm the amount Imprest read, return change from any wallet. |
 | **Try to fiddle it** | On the landing page, the real request and receipt rules run against a throwaway demo store: over the limit, a second advance, a reused receipt, a stranger. Nothing is sent on Celo. |
@@ -67,7 +66,7 @@ Design notes: [docs/design/BRIEF.md](docs/design/BRIEF.md).
 
 - More corridors: staff paid in other local stablecoins as Textile FX adds them; the float stays in dollars (`web/src/content/corridors.ts`).
 - Cash-out to a bank account once Textile's ramp supports Celo.
-- More bills through AbaPay: data, cable TV, exam PINs.
+- Bills paid straight to the biller over x402 (airtime, prepaid electricity): built and tested, switched off until the bill provider is back (`BILLS=on`).
 
 ## Live on Celo mainnet
 
