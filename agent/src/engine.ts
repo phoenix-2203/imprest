@@ -23,8 +23,8 @@ export type Deps = {
   /** Reads a receipt photo (OCR + model). Without it, the staff member's typed amount is taken as is. */
   readReceipt?: (bytes: Uint8Array) => Promise<Reading & { text: string }>;
   /** cNGN transfers in a transaction, for retiring an advance with an onchain payment instead of a photo. */
-  /** v2: a firm Textile quote with the team contract as taker, buying exactly `buyUnits` of `token` with USD₮. */
-  quoteFor?: (team: Address, token: Address, buyUnits: bigint) => Promise<FirmQuote>;
+  /** v2: a firm Textile quote with the float (team wallet) as taker, buying exactly `buyUnits` of `token` with USD₮. */
+  quoteFor?: (taker: Address, token: Address, buyUnits: bigint) => Promise<FirmQuote>;
   readTransfers?: (hash: Hex, token?: Address, decimals?: number) => Promise<{ transfers: { from: string; to: string; amount: number }[]; time: number; ok: boolean }>;
   /** Independent onchain confirmation (paid x402 RPC on buy). Runs after the reply; never blocks staff. */
   confirmTx?: (hash: Hex) => Promise<boolean>;
@@ -79,7 +79,7 @@ export async function ask(d: Deps, staffId: number, text: string, category?: Cat
   if (v2 && cur !== "USDT") {
     if (!d.quoteFor) return { ok: false, message: "Currency conversion isn't available right now. Try again shortly." };
     try {
-      costUsd = fromUnits((await d.quoteFor(b.policy as Address, currency(cur).address, units(cur, parsed.amount))).takerPays);
+      costUsd = fromUnits((await d.quoteFor(b.wallet as Address, currency(cur).address, units(cur, parsed.amount))).takerPays);
     } catch (e: any) {
       console.error(`[ask] quote failed:`, String(e?.message ?? e).slice(0, 300));
       const msg = String(e?.message);
@@ -88,7 +88,7 @@ export async function ask(d: Deps, staffId: number, text: string, category?: Cat
         message: /minimum/i.test(msg)
           ? "That's below the smallest amount the exchange will convert (about $1). Ask for a little more."
           : /insufficient_funds/.test(msg)
-            ? "The exchange won't price that amount yet: the team contract's USD₮ cushion is smaller than it. Ask for less, or ask the owner to top up the cushion."
+            ? "The team float doesn't have enough USD₮ for that right now. Ask for less, or ask the owner to top it up."
             : "I couldn't get an exchange price just now. Try again in a minute.",
       };
     }
@@ -266,8 +266,9 @@ export async function payBill(d: Deps, requestId: number): Promise<Outcome> {
 
 /**
  * v2: pays a team member in their own currency through the team contract. For anything but USD₮
- * the contract runs the Textile swap itself (fresh quote, the team contract as taker) and counts the
- * USD₮ really spent against every limit.
+ * the float buys it on Textile (fresh quote, the float as taker, so Textile sees its own dollars)
+ * inside one atomic batch: mark → approve → swap → reset approval → advance. The contract measures
+ * the USD₮ the float really spent between mark and advance and counts it against every limit.
  */
 export async function payTeam(d: Deps, requestId: number): Promise<Outcome> {
   const r = getRequest(d, requestId)!;
@@ -279,17 +280,21 @@ export async function payTeam(d: Deps, requestId: number): Promise<Outcome> {
   try {
     let q: FirmQuote | null = null;
     let maxUsd = amount;
-    let swap: Hex = "0x";
+    const team = b.policy as Address;
+    const calls: { to: Address; data: Hex; value: bigint }[] = [];
     if (cur !== "USDT") {
-      q = await d.quoteFor!(b.policy as Address, c.address, amount);
+      q = await d.quoteFor!(b.wallet as Address, c.address, amount);
       if (Date.now() >= q.expiresAt) throw new Error("Quote expired before we could use it");
-      maxUsd = q.takerPays;
-      swap = q.swap.data;
+      // The quote's price plus room for network fees paid in USD₮ inside the same batch.
+      maxUsd = q.takerPays + q.takerPays / 50n + 50_000n;
+      calls.push({ to: team, data: encodeFunctionData({ abi: teamAbi, functionName: "mark", args: [c.address] }), value: 0n });
+      calls.push(...conversionCalls(q, TOKENS.USDT));
     }
-    const data = encodeFunctionData({ abi: teamAbi, functionName: "advance", args: [r.onchain_id as Hex, s.wallet as Address, c.address, amount, maxUsd, swap, r.memo as Hex] });
-    const tx = await d.run(b, [{ to: b.policy as Address, data, value: 0n }]);
+    calls.push({ to: team, data: encodeFunctionData({ abi: teamAbi, functionName: "advance", args: [r.onchain_id as Hex, s.wallet as Address, c.address, amount, maxUsd, r.memo as Hex] }), value: 0n });
+    const tx = await d.run(b, calls);
     if (q) await d.reportSwap(q, tx);
-    d.db.prepare("UPDATE requests SET status = 'paid', pay_tx = ?, paid_at = ?, usd_cost = ? WHERE id = ?").run(tx, now(), fromUnits(maxUsd), requestId);
+    const cost = q ? fromUnits(q.takerPays) : fromUnits(amount);
+    d.db.prepare("UPDATE requests SET status = 'paid', pay_tx = ?, paid_at = ?, usd_cost = ? WHERE id = ?").run(tx, now(), cost, requestId);
     logTx(d, tx, b.id, "disburse", `${money(cur, r.amount)} ${r.category}: ${r.purpose}`, s.wallet);
     return {
       ok: true,
@@ -410,14 +415,14 @@ export async function retireWithTx(d: Deps, staffId: number, hash: Hex): Promise
 
 /** How many units of `cur` one USD₮ buys right now, from a Textile quote; cached two minutes per currency. */
 const rateCache = new Map<string, { perUsd: number; at: number }>();
-export async function indicativeRate(d: Deps, team: Address, cur: string): Promise<number | null> {
+export async function indicativeRate(d: Deps, taker: Address, cur: string): Promise<number | null> {
   if (cur === "USDT") return 1;
   const hit = rateCache.get(cur);
   if (hit && Date.now() - hit.at < 120_000) return hit.perUsd;
   if (!d.quoteFor) return null;
   const probe = (PRESETS[cur] ?? [100])[2] ?? 100;
   try {
-    const q = await d.quoteFor(team, currency(cur).address, units(cur, probe));
+    const q = await d.quoteFor(taker, currency(cur).address, units(cur, probe));
     const perUsd = probe / fromUnits(q.takerPays);
     rateCache.set(cur, { perUsd, at: Date.now() });
     return perUsd;

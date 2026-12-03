@@ -225,14 +225,22 @@ test("v2 team: member is paid in their own currency through the team contract, l
   // limits in USD₮ for v2: $20 a request, $30 a day
   deps.readLimits = async () => ({ active: true, openAdvances: 0, maxOpen: 1, perRequestUnits: N(20), dailyLeft: N(30), floatLeft: N(100) });
   const asked: bigint[] = [];
-  deps.quoteFor = async (_team, _token, buy) => (asked.push(buy), { rfqId: "r", claimToken: "c", takerPays: N(6), buyAmount: buy, rateRay: 0n, expiresAt: Date.now() + 30000, reactor: TEXTILE_REACTOR, swap: { to: TEXTILE_REACTOR, data: "0xabcd", value: 0n } });
+  const takers: string[] = [];
+  deps.quoteFor = async (taker, _token, buy) => (asked.push(buy), takers.push(taker), { rfqId: "r", claimToken: "c", takerPays: N(6), buyAmount: buy, rateRay: 0n, expiresAt: Date.now() + 30000, reactor: TEXTILE_REACTOR, swap: { to: TEXTILE_REACTOR, data: "0xabcd", value: 0n } });
   const out = await ask(deps, 1, "8000 venue deposit");
   assert.equal(out.request?.status, "paid");
   assert.equal(asked[0], 8_000_000_000n); // ₦8,000 in cNGN base units
-  const call = decodeFunctionData({ abi: teamAbi, data: batches[0][0].data });
+  // The float is the taker (Textile checks its own dollars), and one batch: mark, approve, swap, reset, advance.
+  const biz = deps.db.prepare("SELECT wallet, policy FROM businesses").get() as { wallet: string; policy: string };
+  assert.equal(takers[0], biz.wallet);
+  const b = batches[0];
+  assert.equal(b.length, 5);
+  assert.equal(decodeFunctionData({ abi: teamAbi, data: b[0].data }).functionName, "mark");
+  assert.equal(b[2].to, TEXTILE_REACTOR);
+  const call = decodeFunctionData({ abi: teamAbi, data: b[4].data });
   assert.equal(call.functionName, "advance");
   assert.equal((call.args as any)[3], 8_000_000_000n); // amount
-  assert.equal((call.args as any)[4], N(6)); // maxUsd = the quote's price
+  assert.equal((call.args as any)[4], N(6) + N(6) / 50n + 50_000n); // maxUsd = the quote's price plus fee room
   assert.match(out.message, /Sent ₦8,000 cNGN/);
   assert.equal(out.request?.usd_cost, 6);
   // $25 worth is over the $20 per-request limit, said in dollars
@@ -252,8 +260,10 @@ test("v2 team: a USD₮ member is paid straight from the float, no quote", async
   const out = await ask(deps, 1, "12 domain renewal");
   assert.equal(out.request?.status, "paid");
   const call = decodeFunctionData({ abi: teamAbi, data: batches[0][0].data });
+  assert.equal(batches[0].length, 1);
+  assert.equal(call.functionName, "advance");
   assert.equal((call.args as any)[3], N(12));
-  assert.equal((call.args as any)[5], "0x");
+  assert.equal((call.args as any)[4], N(12));
 });
 
 test("the indicative rate still works when Textile refuses for funds (it says what it would cost)", async () => {

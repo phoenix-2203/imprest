@@ -136,12 +136,12 @@ export function makeApi(d: ApiDeps): Hono {
     const body = await c.req.json<{ approvalOver?: number; upgrade?: boolean }>();
     // Move a v1 (naira petty cash) store to v2 team rules before the agent is switched on, so its
     // wallet and CELO are kept. Its v1 contract is left alone; members are added again on the team contract.
+    // Also moves a v2 team to a newer team contract (same wallet; the old contract is simply left unused).
     if (body.upgrade) {
-      if (b.version === 2) return c.json({ ok: true });
       if (b.session_json) return c.json({ error: "Revoke the agent first, then switch rules." }, 409);
       const open = db.prepare("SELECT COUNT(*) AS n FROM requests WHERE business_id = ? AND status IN ('paid','pending_approval','review')").get(b.id) as { n: number };
       if (open.n > 0) return c.json({ error: "Close the open advances first, then switch rules." }, 409);
-      db.prepare("UPDATE businesses SET version = 2, policy = NULL, approval_over = 50 WHERE id = ?").run(b.id);
+      db.prepare("UPDATE businesses SET version = 2, policy = NULL, approval_over = ? WHERE id = ?").run(b.version === 2 ? b.approval_over : 50, b.id);
       db.prepare("UPDATE staff SET active = 0 WHERE business_id = ?").run(b.id);
       return c.json({ ok: true });
     }
@@ -220,7 +220,7 @@ export function makeApi(d: ApiDeps): Hono {
     const b = db.prepare("SELECT * FROM businesses WHERE id = ?").get(s.business_id) as Business;
     const cur = memberCur(b, s);
     if (b.version !== 2 || !b.policy) return c.json({ currency: cur, perUsd: null });
-    return c.json({ currency: cur, perUsd: await indicativeRate(d.engine, b.policy as Address, cur) });
+    return c.json({ currency: cur, perUsd: await indicativeRate(d.engine, b.wallet as Address, cur) });
   });
 
   app.post("/api/staff/:invite/ask", async (c) => {

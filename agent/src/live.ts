@@ -29,7 +29,7 @@ export function liveDeps(db: DatabaseSync): Deps {
     bufferNaira: config.minCngnBuffer,
     readReceipt: (bytes) => readReceipt(bytes),
     readTransfers: (hash, token, decimals) => cngnTransfersIn(hash, token, decimals),
-    quoteFor: (team, token, buyUnits) => requestQuote({ apiKey: config.textileApiKey(), taker: team, sellToken: TOKENS.USDT, buyToken: token, buyAmount: buyUnits }),
+    quoteFor: (taker, token, buyUnits) => requestQuote({ apiKey: config.textileApiKey(), taker, sellToken: TOKENS.USDT, buyToken: token, buyAmount: buyUnits }),
     confirmTx: process.env.X402_CONFIRM === "off" ? undefined : (hash) => confirmOnchain(hash),
     isTeam: (wallet) => config.teamWallets.includes(wallet.toLowerCase()),
     async readLimits(policy: Address, staff: Address) {

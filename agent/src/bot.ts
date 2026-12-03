@@ -136,7 +136,7 @@ export function makeBot(deps: Deps): Bot & { hooks: BotHooks } {
     const l = await deps.readLimits(b.policy as Address, s.wallet as Address);
     const m = (n: number) => limitMoney(b, n);
     const cur = memberCur(b, s);
-    const rate = b.version === 2 && cur !== "USDT" ? await indicativeRate(deps, b.policy as Address, cur) : null;
+    const rate = b.version === 2 && cur !== "USDT" ? await indicativeRate(deps, b.wallet as Address, cur) : null;
     const paidIn = b.version === 2
       ? ` You're paid in ${currency(cur).name}${rate ? `: about ${money(cur, Math.round(rate * 100) / 100)} per $1, so up to about ${money(cur, Math.floor(fromUnits(l.perRequestUnits) * rate))} per request. Ask in ${currency(cur).name}` : ""}.`
       : "";

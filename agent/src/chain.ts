@@ -43,7 +43,8 @@ export const teamAbi = parseAbi([
   "function removeMember(address who)",
   "function setTeamDailyCap(uint128 cap)",
   "function setCurrency(address token, bool allowed)",
-  "function advance(bytes32 id, address to, address token, uint128 amount, uint128 maxUsd, bytes swap, bytes32 memo)",
+  "function mark(address token)",
+  "function advance(bytes32 id, address to, address token, uint128 amount, uint128 maxUsd, bytes32 memo)",
   "function retire(bytes32 id, uint128 spent, bytes32 proof)",
 ]);
 
