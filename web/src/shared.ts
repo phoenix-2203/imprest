@@ -34,7 +34,7 @@ export const units = (n: number) => BigInt(Math.round(n * 1_000_000));
 export const fromUnits = (u: bigint) => Number(u) / 1_000_000;
 export const naira = (n: number) => `₦${n.toLocaleString("en-NG", { maximumFractionDigits: 2 })}`;
 export const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
-export const txLink = (h?: string | null, label = "view") => (h ? `<a href="https://celoscan.io/tx/${h}" target=_blank rel=noopener>${label}</a>` : "");
+export const txLink = (h?: string | null, label = "view", logs = false) => (h ? `<a href="https://celoscan.io/tx/${h}${logs ? "#eventlog" : ""}" target=_blank rel=noopener>${label}</a>` : "");
 export const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector(sel) as T;
 export const esc = (s: unknown) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 

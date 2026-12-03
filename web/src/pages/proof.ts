@@ -82,7 +82,7 @@ function render(p: Proof) {
           <td class="imp-r" data-l="Amount">${esc(amountOf(t))}</td>
           <td data-l="x402">${t.verified === 1 ? '<span class="imp-tag imp-tag--ok" title="Confirmed independently via Chainstack on buy, paid over x402">✓ x402</span>' : t.verified === 0 ? '<span class="imp-tag imp-tag--warn">not confirmed</span>' : '<span class="imp-muted">–</span>'}</td>
           <td data-l="Tag" data-tag="${esc(t.hash)}"><span class="imp-muted">…</span></td>
-          <td data-l="Celo">${txA(t.hash)}</td>
+          <td data-l="Celo">${txA(t.hash, undefined, t.kind === "retire" || t.kind === "revoke")}</td>
         </tr>`,
         )
         .join("") || `<tr><td colspan="8" class="imp-ledger__empty">No transactions match these filters.</td></tr>`;

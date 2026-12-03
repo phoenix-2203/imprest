@@ -157,7 +157,7 @@ function historyCard(me: Me) {
       .map(
         (r) => `<li><div>${r.bill ? `<b>${esc(r.purpose)}</b>` : `<b>${own(r, r.amount)}</b> <span class="imp-muted">${esc(r.purpose)}</span>`}<br>
           <span class="imp-small imp-muted">${day(r.created_at)}${r.receipt_amount != null && !r.bill ? ` · proof ${own(r, r.receipt_amount)}` : ""}${r.bill ? " · paid to the biller" : ""}</span>
-          ${r.pay_tx ? `<span class="imp-small"> · ${txA(r.pay_tx, "paid")}</span>` : ""}${r.retire_tx ? `<span class="imp-small"> · ${txA(r.retire_tx, "retired")}</span>` : ""}</div>
+          ${r.pay_tx ? `<span class="imp-small"> · ${txA(r.pay_tx, "paid")}</span>` : ""}${r.retire_tx ? `<span class="imp-small"> · ${txA(r.retire_tx, "retired", true)}</span>` : ""}</div>
           ${stamp(r.status)}</li>`,
       )
       .join("")}</ul></section>`;
@@ -172,7 +172,7 @@ function resultHtml(r: { ok: boolean; message: string; status?: string; tx?: str
   return `<div class="imp-slip imp-st-result">
     ${checks}
     <p class="imp-st-result__msg">${esc(r.message)}</p>
-    <div class="imp-st-result__foot">${stamp(s, { lg: true, press: true })}${r.tx ? txA(r.tx, "View on Celo") : ""}</div>
+    <div class="imp-st-result__foot">${stamp(s, { lg: true, press: true })}${r.tx ? txA(r.tx, "View on Celo", kind === "receipt") : ""}</div>
   </div>`;
 }
 

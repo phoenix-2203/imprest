@@ -387,7 +387,7 @@ async function dashboardView(me: any) {
         (r: any) => `<tr><td>${new Date(r.created_at * 1000).toLocaleString("en-NG", { dateStyle: "short", timeStyle: "short" })}</td><td>${esc(r.staff_name)}</td>
         <td>${esc(r.purpose)} <span class=muted>(${esc(r.category)})</span></td><td>${amt(r, r.amount)}${dollars(r)}${r.receipt_amount != null ? `<br><span class=muted>receipt ${amt(r, r.receipt_amount)}</span>` : ""}</td>
         <td><span class="pill ${esc(r.status)}">${esc(r.status.replace("_", " "))}</span></td>
-        <td>${txLink(r.pay_tx, "paid")} ${txLink(r.retire_tx, "retired")} ${r.receipt_path ? `<a href="/receipt/${esc(store.token)}/${r.id}" target=_blank>receipt</a>` : ""}</td></tr>`,
+        <td>${txLink(r.pay_tx, "paid")} ${txLink(r.retire_tx, "retired", true)} ${r.receipt_path ? `<a href="/receipt/${esc(store.token)}/${r.id}" target=_blank>receipt</a>` : ""}</td></tr>`,
       )
       .join("") || `<tr><td colspan=6 class=muted>Nothing yet.</td></tr>`}
     </tbody></table>

@@ -13,8 +13,9 @@ export const scan = {
   addr: (a: string) => `https://celoscan.io/address/${a}`,
 };
 /** A Celoscan link with the short hash as its text. */
-export const txA = (h?: string | null, label?: string) =>
-  h ? `<a class="imp-mono" href="${scan.tx(h)}" target="_blank" rel="noopener">${esc(label ?? short(h))}<span class="imp-sr"> (opens Celoscan)</span></a>` : "";
+/** A Celoscan link to a transaction; `logs` opens its Logs tab, where events like Retired are (nothing moves in those). */
+export const txA = (h?: string | null, label?: string, logs = false) =>
+  h ? `<a class="imp-mono" href="${scan.tx(h)}${logs ? "#eventlog" : ""}" target="_blank" rel="noopener">${esc(label ?? short(h))}<span class="imp-sr"> (opens Celoscan)</span></a>` : "";
 export const addrA = (a?: string | null, label?: string) =>
   a ? `<a class="imp-mono" href="${scan.addr(a)}" target="_blank" rel="noopener">${esc(label ?? short(a))}<span class="imp-sr"> (opens Celoscan)</span></a>` : "";
 
