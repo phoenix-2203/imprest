@@ -1,7 +1,7 @@
 import { CELO, NATIVE_TOKEN, signerFromPasskey, agentPageUrl, approvedSignatureCheckers, createClient, deserializeSession, erc8004AgentCount, keyHashForSessionOrKey, serializeSession, type Signer } from "@altananetwork/sdk";
 import { encodeFunctionData, getAddress, type Address } from "viem";
 import { Bytes, Hash, Hex, P256, PublicKey, WebAuthnP256 } from "ox";
-import { $, api, ATTRIBUTION, erc20, esc, factoryAbi, fromUnits, header, naira, policyAbi, pub, short, TEXTILE_REACTOR, TOKENS, txLink, units } from "./shared";
+import { $, api, ATTRIBUTION, erc20, esc, factoryAbi, fromUnits, header, naira, policyAbi, teamAbi, teamFactoryAbi, CURRENCIES, money, usd, pub, short, TEXTILE_REACTOR, TOKENS, txLink, units } from "./shared";
 
 header("/owner.html");
 const client = createClient({ chains: [CELO], appCode: ATTRIBUTION });
@@ -12,11 +12,20 @@ const store = {
   get wallet() { return localStorage.getItem("imprest.wallet") ?? ""; },
   set wallet(v: string) { localStorage.setItem("imprest.wallet", v); },
 };
-let cfg: { factory: Address; bot: string; bills?: boolean };
+let cfg: { factory: Address; teamFactory: Address; bot: string; bills?: boolean };
 let admin: { wallet: { address: Address }; signer: Signer } | null = null;
 
 /** Same scope as agent/src/permissions.ts: convert USD₮ and pay through the policy. Nothing else. */
-function agentPermissions(policy: Address, usdtPerDay: number) {
+function agentPermissions(policy: Address, usdtPerDay: number, team = false) {
+  // v2: the team contract does the swap itself, so the agent only calls advance and retire.
+  if (team)
+    return {
+      calls: [
+        { to: policy, signature: "advance(bytes32,address,address,uint128,uint128,bytes,bytes32)" },
+        { to: policy, signature: "retire(bytes32,uint128,bytes32)" },
+      ],
+      spend: [{ token: TOKENS.USDT, limit: units(usdtPerDay), period: "day" as const }],
+    };
   return {
     calls: [
       { to: TOKENS.USDT, signature: "approve(address,uint256)" },
@@ -160,7 +169,13 @@ function setupView() {
 async function fundAndActivateView(me: any) {
   const usdt = await pub.readContract({ address: TOKENS.USDT, abi: erc20, functionName: "balanceOf", args: [me.business.wallet] });
   const celo = Number(await pub.getBalance({ address: me.business.wallet })) / 1e18;
-  const policy = me.business.policy ?? (await pub.readContract({ address: cfg.factory, abi: factoryAbi, functionName: "policyOf", args: [me.business.wallet] }));
+  const v2 = me.business.version === 2;
+  const lookup = () =>
+    v2
+      ? pub.readContract({ address: cfg.teamFactory, abi: teamFactoryAbi, functionName: "teamOf", args: [me.business.wallet] })
+      : pub.readContract({ address: cfg.factory, abi: factoryAbi, functionName: "policyOf", args: [me.business.wallet] });
+  const policy = me.business.policy ?? (await lookup());
+  const cur = v2 ? "$" : "₦";
   const hasPolicy = !/^0x0+$/.test(policy);
   app.innerHTML = `
   <h1>${esc(me.business.name)}</h1>
@@ -172,14 +187,14 @@ async function fundAndActivateView(me: any) {
       <li class="${usdt > 0n && celo >= 19 ? "now" : ""}">Set your limits and switch the agent on.</li>
     </ol>
     <div class=row>
-      <div><label>Most the whole team can draw in a day (₦)</label><input id=floatCap type=number value=100000 min=1000></div>
+      <div><label>Most the whole team can draw in a day (${cur})</label><input id=floatCap type=number value=${v2 ? 200 : 100000} min=1></div>
       <div><label>Most USD₮ the agent may convert in a day</label><input id=usdtCap type=number value=100 min=1></div>
-      <div><label>Ask me before paying more than (₦)</label><input id=approve type=number value=${me.business.approvalOver}></div>
+      <div><label>Ask me before paying more than (${cur})</label><input id=approve type=number value=${me.business.approvalOver}></div>
       <div><label>Agent key lasts</label><select id=keyDays><option value=7>7 days</option><option value=30 selected>30 days</option><option value=90>90 days</option></select></div>
     </div>
     <p><button id=go ${usdt > 0n && celo >= 15 ? "" : "disabled"}>${hasPolicy ? "Switch the agent on" : "Create limits and switch the agent on"}</button></p>
     <div id=out class=msg></div>
-    <p class=muted style="font-size:.85rem">This creates your petty cash rules on Celo, lets them pay out cNGN from your wallet, and gives the agent a key (for as long as you choose above) that can only convert USD₮ (up to your daily cap) and pay staff through those rules. You can switch it off any time.</p>
+    <p class=muted style="font-size:.85rem">${v2 ? "This creates your team's spending rules on Celo, lets them pay members from your USD₮ float (swapped by Textile into each member's own currency), and gives the agent a key (for as long as you choose above) that can only pay and close advances through those rules." : "This creates your petty cash rules on Celo, lets them pay out cNGN from your wallet, and gives the agent a key (for as long as you choose above) that can only convert USD₮ (up to your daily cap) and pay staff through those rules."} You can switch it off any time.</p>
   </div>`;
   $("#refresh").onclick = (e) => (e.preventDefault(), render());
   const go = $<HTMLButtonElement>("#go");
@@ -190,21 +205,24 @@ async function fundAndActivateView(me: any) {
     await api("/api/me", { method: "PATCH", token: store.token, body: JSON.stringify({ approvalOver: Number($<HTMLInputElement>("#approve").value) }) });
     let p = policy as Address;
     if (!hasPolicy) {
-      await exec([{ to: cfg.factory, data: encodeFunctionData({ abi: factoryAbi, functionName: "create", args: [units(floatCap)] }) }]);
-      p = await pub.readContract({ address: cfg.factory, abi: factoryAbi, functionName: "policyOf", args: [me.business.wallet] });
+      const f = v2 ? { address: cfg.teamFactory, abi: teamFactoryAbi } : { address: cfg.factory, abi: factoryAbi };
+      await exec([{ to: f.address, data: encodeFunctionData({ abi: f.abi, functionName: "create", args: [units(floatCap)] }) }]);
+      p = (await lookup()) as Address;
     }
     // The policy, not the agent, pulls cNGN for payouts, within its own caps. Checked every time,
     // so a retry after a half-finished setup still approves.
-    const allowance = await pub.readContract({ address: TOKENS.cNGN, abi: erc20, functionName: "allowance", args: [me.business.wallet, p] });
+    // v2 pulls USD₮ (and swaps it); v1 pulls cNGN.
+    const payToken = v2 ? TOKENS.USDT : TOKENS.cNGN;
+    const allowance = await pub.readContract({ address: payToken, abi: erc20, functionName: "allowance", args: [me.business.wallet, p] });
     if (allowance < 2n ** 200n) {
-      await exec([{ to: TOKENS.cNGN, data: encodeFunctionData({ abi: erc20, functionName: "approve", args: [p, 2n ** 255n] }) }]);
+      await exec([{ to: payToken, data: encodeFunctionData({ abi: erc20, functionName: "approve", args: [p, 2n ** 255n] }) }]);
     }
     const a = await unlock();
     const session = await client.grantSession({
       wallet: a.wallet,
       signer: a.signer,
       sessionSigner: agentSigner(me.sessionKey),
-      permissions: agentPermissions(p, usdtCap),
+      permissions: agentPermissions(p, usdtCap, v2),
       expiry: Math.floor(Date.now() / 1000) + keyDays * 86400,
       feeToken: TOKENS.USDT,
       x402Tokens: [TOKENS.USDT], // bills: lets the agent's key sign USD₮ payments to billers, inside the same daily cap
@@ -222,7 +240,16 @@ async function fundAndActivateView(me: any) {
 async function dashboardView(me: any) {
   const [usdt, cngn] = await Promise.all([TOKENS.USDT, TOKENS.cNGN].map((t) => pub.readContract({ address: t, abi: erc20, functionName: "balanceOf", args: [me.business.wallet] })));
   const celoBal = await pub.getBalance({ address: me.business.wallet });
-  const floatCap = fromUnits(await pub.readContract({ address: me.business.policy, abi: policyAbi, functionName: "floatDailyCap" }));
+  const v2 = me.business.version === 2;
+  const floatCap = fromUnits(
+    v2
+      ? await pub.readContract({ address: me.business.policy, abi: teamAbi, functionName: "teamDailyCap" })
+      : await pub.readContract({ address: me.business.policy, abi: policyAbi, functionName: "floatDailyCap" }),
+  );
+  // Limits and the float are in dollars on v2; each advance is in the member's own currency.
+  const cash = v2 ? usd : naira;
+  const amt = (r: any, n: number) => (v2 ? money(r.currency ?? "USDT", n) : naira(n));
+  const cost = (r: any) => (v2 ? (r.usd_cost ?? r.amount) : r.amount);
   const ids = await erc8004AgentCount(CELO, me.business.wallet).catch(() => 0n);
   const agentLink = me.business.agentId
     ? `Agent <b>#${esc(me.business.agentId)}</b> · <a href="${esc(agentPageUrl(42220, me.business.agentId) ?? "#")}" target=_blank>view on 8004scan</a>`
@@ -232,7 +259,7 @@ async function dashboardView(me: any) {
   const open = me.requests.filter((r: any) => r.status === "paid");
   const month = new Date().toISOString().slice(0, 7);
   const since = Math.floor(Date.now() / 86_400_000) * 86_400;
-  const paidToday = me.requests.filter((r: any) => (r.paid_at ?? 0) >= since).reduce((n: number, r: any) => n + r.amount, 0);
+  const paidToday = me.requests.filter((r: any) => (r.paid_at ?? 0) >= since).reduce((n: number, r: any) => n + cost(r), 0);
   const daysLeft = me.business.keyExpiry ? Math.floor((me.business.keyExpiry - Date.now() / 1000) / 86400) : null;
   const needs = me.requests.filter((r: any) => r.status === "pending_approval" || r.status === "review");
   const pct = floatCap > 0 ? Math.min(100, Math.round((paidToday / floatCap) * 100)) : 0;
@@ -244,14 +271,14 @@ async function dashboardView(me: any) {
     <div class="imp-floatcard imp-ow-float">
       <small>Float</small>
       <p class="imp-money imp-ow-float__sum">${fromUnits(usdt).toFixed(2)} USD₮</p>
-      <small>${naira(fromUnits(cngn))} cNGN ready to pay · ${(Number(celoBal) / 1e18).toFixed(2)} CELO for fees</small>
+      <small>${v2 ? "Paid out in each member's currency · " : `${naira(fromUnits(cngn))} cNGN ready to pay · `}${(Number(celoBal) / 1e18).toFixed(2)} CELO for fees</small>
       <div class="imp-ow-meter"><div style="width:${pct}%"></div></div>
-      <small>${naira(paidToday)} of ${naira(floatCap)} team cap paid out today</small>
+      <small>${cash(paidToday)} of ${cash(floatCap)} team cap paid out today</small>
     </div>
     <div class="imp-ow-kpis">
-      <div><small>Open advances</small><b>${open.length}</b><span>${naira(open.reduce((s: number, r: any) => s + r.amount, 0))} waiting for receipts</span></div>
+      <div><small>Open advances</small><b>${open.length}</b><span>${cash(open.reduce((s: number, r: any) => s + cost(r), 0))} waiting for receipts</span></div>
       <div><small>Needs you</small><b>${needs.length}</b><span>${needs.length ? "approvals and receipts below" : "nothing waiting"}</span></div>
-      <div><small>Staff</small><b>${me.staff.filter((s: any) => s.active).length}</b><span>on the petty cash list</span></div>
+      <div><small>Staff</small><b>${me.staff.filter((s: any) => s.active).length}</b><span>${v2 ? "on the team" : "on the petty cash list"}</span></div>
     </div>
   </div>
   <div class="card imp-ow-needs">
@@ -261,13 +288,13 @@ async function dashboardView(me: any) {
         ? needs
             .map(
               (r: any) => `<div class="imp-ow-need">
-          <div><b>${esc(r.staff_name)} · ${naira(r.amount)}</b> <span class=muted>${esc(r.purpose)}</span><br>
+          <div><b>${esc(r.staff_name)} · ${amt(r, r.amount)}</b> <span class=muted>${esc(r.purpose)}</span><br>
           <span class="muted" style="font-size:.875rem">${
             r.status === "review"
-              ? `Receipt to check: ${esc(r.review_reason ?? "")}${r.receipt_amount != null ? ` They say ${naira(r.receipt_amount)}.` : ""} ${r.receipt_path ? `<a href="/receipt/${esc(store.token)}/${r.id}" target=_blank>See the photo</a>` : ""}`
-              : `Above your ${naira(me.business.approvalOver)} approval amount.`
+              ? `Receipt to check: ${esc(r.review_reason ?? "")}${r.receipt_amount != null ? ` They say ${amt(r, r.receipt_amount)}.` : ""} ${r.receipt_path ? `<a href="/receipt/${esc(store.token)}/${r.id}" target=_blank>See the photo</a>` : ""}`
+              : `Above your ${cash(me.business.approvalOver)} approval amount.`
           }</span></div>
-          <div class="imp-ow-need__btns"><button data-yes="${r.id}" data-what="${r.status === "review" ? "receipt" : "decision"}">${r.status === "review" ? `Accept ${r.receipt_amount != null ? naira(r.receipt_amount) : ""}` : `Approve ${naira(r.amount)}`}</button>
+          <div class="imp-ow-need__btns"><button data-yes="${r.id}" data-what="${r.status === "review" ? "receipt" : "decision"}">${r.status === "review" ? `Accept ${r.receipt_amount != null ? amt(r, r.receipt_amount) : ""}` : `Approve ${amt(r, r.amount)}`}</button>
           <button class=ghost data-no="${r.id}" data-what="${r.status === "review" ? "receipt" : "decision"}">${r.status === "review" ? "Reject" : "Decline"}</button></div></div>`,
             )
             .join("")
@@ -292,14 +319,14 @@ async function dashboardView(me: any) {
   </div>
   <div class=card>
     <h2>Staff</h2>
-    <table><thead><tr><th>Name</th><th>Wallet</th><th>Per request</th><th>Per day</th><th>Change owed</th><th>Telegram</th><th></th></tr></thead><tbody>
+    <table><thead><tr><th>Name</th><th>Wallet</th>${v2 ? "<th>Paid in</th>" : ""}<th>Per request</th><th>Per day</th><th>Change owed</th><th>Telegram</th><th></th></tr></thead><tbody>
     ${me.staff
       .filter((s: any) => s.active)
       .map(
-        (s: any) => `<tr><td>${esc(s.name)}</td><td class=mono>${short(s.wallet)}</td><td>${naira(s.per_request)}</td><td>${naira(s.daily)}</td><td>${s.changeOwed > 0 ? `<b style="color:var(--warn)">${naira(s.changeOwed)}</b>` : "—"}</td>
+        (s: any) => `<tr><td>${esc(s.name)}</td><td class=mono>${short(s.wallet)}</td>${v2 ? `<td>${esc(CURRENCIES[s.currency ?? "USDT"]?.name ?? s.currency)}</td>` : ""}<td>${cash(s.per_request)}</td><td>${cash(s.daily)}</td><td>${s.changeOwed > 0 ? `<b style="color:var(--warn)">${v2 ? money(s.currency ?? "USDT", s.changeOwed) : naira(s.changeOwed)}</b>` : "—"}</td>
         <td>${s.linked ? "linked · " : ""}<button class=ghost data-copy="${esc(s.inviteLink)}">Copy Telegram invite</button>
           <button class=ghost data-copy="${esc(location.origin + s.webLink)}">Copy web link</button></td>
-        <td><button class=ghost data-edit='${esc(JSON.stringify({ name: s.name, wallet: s.wallet, per: s.per_request, day: s.daily }))}'>Edit limits</button>
+        <td><button class=ghost data-edit='${esc(JSON.stringify({ name: s.name, wallet: s.wallet, per: s.per_request, day: s.daily, currency: s.currency }))}'>Edit limits</button>
           <button class=danger data-remove="${s.id}" data-wallet="${esc(s.wallet)}">Remove</button></td></tr>`,
       )
       .join("") || `<tr><td colspan=6 class=muted>No staff yet.</td></tr>`}
@@ -307,9 +334,10 @@ async function dashboardView(me: any) {
     <h2 style="margin-top:1.2rem" id=formTitle>Add someone</h2>
     <div class=row>
       <div><label>Name</label><input id=sName placeholder="Tunde"></div>
-      <div><label>Their Celo wallet (MiniPay address)</label><input id=sWallet placeholder="0x…"></div>
-      <div><label>Max per request (₦)</label><input id=sPer type=number value=10000></div>
-      <div><label>Max per day (₦)</label><input id=sDay type=number value=20000></div>
+      <div><label>Their Celo wallet</label><input id=sWallet placeholder="0x…"></div>
+      ${v2 ? `<div><label>Paid in</label><select id=sCur>${Object.entries(CURRENCIES).map(([c, x]) => `<option value=${c}>${x.name} · ${x.country}</option>`).join("")}</select></div>` : ""}
+      <div><label>Max per request (${v2 ? "$" : "₦"})</label><input id=sPer type=number value=${v2 ? 25 : 10000}></div>
+      <div><label>Max per day (${v2 ? "$" : "₦"})</label><input id=sDay type=number value=${v2 ? 50 : 20000}></div>
     </div>
     <p><button id=add>Add and set their limits on Celo</button></p><div id=addOut class=msg></div>
   </div>
@@ -319,7 +347,7 @@ async function dashboardView(me: any) {
     ${me.requests
       .map(
         (r: any) => `<tr><td>${new Date(r.created_at * 1000).toLocaleString("en-NG", { dateStyle: "short", timeStyle: "short" })}</td><td>${esc(r.staff_name)}</td>
-        <td>${esc(r.purpose)} <span class=muted>(${esc(r.category)})</span></td><td>${naira(r.amount)}${r.receipt_amount != null ? `<br><span class=muted>receipt ${naira(r.receipt_amount)}</span>` : ""}</td>
+        <td>${esc(r.purpose)} <span class=muted>(${esc(r.category)})</span></td><td>${amt(r, r.amount)}${r.receipt_amount != null ? `<br><span class=muted>receipt ${amt(r, r.receipt_amount)}</span>` : ""}</td>
         <td><span class="pill ${esc(r.status)}">${esc(r.status.replace("_", " "))}</span></td>
         <td>${txLink(r.pay_tx, "paid")} ${txLink(r.retire_tx, "retired")} ${r.receipt_path ? `<a href="/receipt/${esc(store.token)}/${r.id}" target=_blank>receipt</a>` : ""}</td></tr>`,
       )
@@ -329,8 +357,8 @@ async function dashboardView(me: any) {
   <div class=card>
     <h2>Settings</h2>
     <div class=row>
-      <div><label>Ask me before paying more than (₦)</label><input id=setApprove type=number min=0 value="${me.business.approvalOver}"></div>
-      <div><label>Most the whole team can draw in a day (₦)</label><input id=setCap type=number min=0 value="${floatCap}"></div>
+      <div><label>Ask me before paying more than (${v2 ? "$" : "₦"})</label><input id=setApprove type=number min=0 value="${me.business.approvalOver}"></div>
+      <div><label>Most the whole team can draw in a day (${v2 ? "$" : "₦"})</label><input id=setCap type=number min=0 value="${floatCap}"></div>
     </div>
     <p><button id=saveSettings>Save settings</button></p><div id=setOut class=msg></div>
     <p class=muted style="font-size:.82rem">The daily team cap is enforced by your rules contract on Celo (passkey needed to change it). The approval amount is checked by the agent before paying.</p>
@@ -379,6 +407,7 @@ async function dashboardView(me: any) {
       $<HTMLInputElement>("#sWallet").readOnly = true;
       $<HTMLInputElement>("#sPer").value = String(p.per);
       $<HTMLInputElement>("#sDay").value = String(p.day);
+      if (v2 && p.currency) $<HTMLSelectElement>("#sCur").value = p.currency;
       $("#formTitle").textContent = `Edit ${p.name}'s limits`;
       $("#add").textContent = "Save new limits on Celo";
       $("#formTitle").scrollIntoView({ behavior: "smooth" });
@@ -392,14 +421,15 @@ async function dashboardView(me: any) {
       perRequest: Number($<HTMLInputElement>("#sPer").value),
       daily: Number($<HTMLInputElement>("#sDay").value),
       maxOpen: 1,
+      ...(v2 ? { currency: $<HTMLSelectElement>("#sCur").value } : {}),
     };
     await api("/api/me/staff", { method: "POST", token: store.token, body: JSON.stringify(body) });
-    await exec([{ to: me.business.policy, data: encodeFunctionData({ abi: policyAbi, functionName: "setStaff", args: [getAddress(body.wallet), units(body.perRequest), units(body.daily), body.maxOpen] }) }]);
+    await exec([{ to: me.business.policy, data: v2 ? encodeFunctionData({ abi: teamAbi, functionName: "setMember", args: [getAddress(body.wallet), units(body.perRequest), units(body.daily), body.maxOpen] }) : encodeFunctionData({ abi: policyAbi, functionName: "setStaff", args: [getAddress(body.wallet), units(body.perRequest), units(body.daily), body.maxOpen] }) }]);
     await render();
   });
   document.querySelectorAll<HTMLButtonElement>("[data-remove]").forEach((b) => {
     b.onclick = busy(b, $("#addOut"), async () => {
-      await exec([{ to: me.business.policy, data: encodeFunctionData({ abi: policyAbi, functionName: "removeStaff", args: [b.dataset.wallet as Address] }) }]);
+      await exec([{ to: me.business.policy, data: v2 ? encodeFunctionData({ abi: teamAbi, functionName: "removeMember", args: [b.dataset.wallet as Address] }) : encodeFunctionData({ abi: policyAbi, functionName: "removeStaff", args: [b.dataset.wallet as Address] }) }]);
       await api(`/api/me/staff/${b.dataset.remove}`, { method: "DELETE", token: store.token });
       await render();
     });
@@ -423,7 +453,7 @@ async function dashboardView(me: any) {
     const cap = Number($<HTMLInputElement>("#setCap").value);
     await api("/api/me", { method: "PATCH", token: store.token, body: JSON.stringify({ approvalOver }) });
     if (cap !== floatCap) {
-      await exec([{ to: me.business.policy, data: encodeFunctionData({ abi: policyAbi, functionName: "setFloatDailyCap", args: [units(cap)] }) }]);
+      await exec([{ to: me.business.policy, data: v2 ? encodeFunctionData({ abi: teamAbi, functionName: "setTeamDailyCap", args: [units(cap)] }) : encodeFunctionData({ abi: policyAbi, functionName: "setFloatDailyCap", args: [units(cap)] }) }]);
     }
     $("#setOut").className = "msg";
     $("#setOut").textContent = "Saved.";
