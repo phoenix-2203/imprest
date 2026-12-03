@@ -11,6 +11,7 @@ const KIND: Record<string, { label: string; proves: string }> = {
   convert: { label: "Conversion", proves: "USD₮ from the float swapped for local stablecoin (cNGN today) on Textile FX: firm quote, one atomic approve → swap → reset batch." },
   disburse: { label: "Payout", proves: "Local stablecoin paid to a registered staff member through ImprestPolicy, inside their per-request, daily and team caps." },
   retire: { label: "Retirement", proves: "An advance closed against a receipt: the receipt's hash and the amount it supports are written on Celo." },
+  revoke: { label: "Revoke", proves: "The owner switched the agent off: its session key was removed from the store wallet in one transaction, so it can't pay anything." },
   bill: { label: "Bill", proves: "A bill, such as airtime or prepaid electricity, paid straight to the biller over x402 from the float. The biller's confirmation is the receipt." },
 };
 
@@ -47,6 +48,7 @@ const what = (t: ProofTx) => {
   if (t.kind === "disburse") return (t.detail ?? "").replace(/^₦[\d,.]+\s*/, "");
   if (t.kind === "retire") return `receipt for ${(t.detail ?? "").replace(/^₦[\d,.]+\s*of\s*/, "an advance of ")}`;
   if (t.kind === "convert") return "float top-up for a payout";
+  if (t.kind === "revoke") return "agent key revoked by the owner";
   return t.detail ?? "";
 };
 
