@@ -7,6 +7,7 @@ import { icon } from "../ui/icons";
 import { stamp } from "../ui/stamp";
 import { toast } from "../ui/toast";
 import { day, daysSince, esc, naira, short, txA } from "../ui/money";
+import { money } from "../shared";
 
 /**
  * The staff app: mobile first, light enough for MiniPay on a cheap Android.
@@ -25,9 +26,21 @@ const $ = <T extends HTMLElement = HTMLElement>(s: string) => app.querySelector(
 type Me = {
   name: string; business: string; perRequest: number; daily: number; leftToday: number | null;
   open: { id: number; amount: number; purpose: string; paid_at: number; pay_tx: string | null }[];
-  changeOwed: number; storeWallet: string; staffWallet: string;
+  changeOwed: number; storeWallet: string; staffWallet: string; version?: number; currency?: string;
   history?: { id: number; amount: number; purpose: string; category: string; status: string; receipt_amount: number | null; pay_tx: string | null; retire_tx: string | null; created_at: number; bill: number }[];
 };
+
+// v2 teams: limits are in dollars, advances in the member's own currency. v1: everything in naira.
+let lim = naira;
+let cash = naira;
+let token: string = LOCAL.token;
+function useMoney(me: Me) {
+  if (me.version !== 2) return;
+  const c = me.currency ?? "USDT";
+  lim = (n: number) => money("USDT", n);
+  cash = (n: number) => money(c, n);
+  token = c === "USDT" ? "USD₮" : c;
+}
 
 /** transfer(address,uint256) calldata, so the page needs no chain library. */
 const transferData = (to: string, nairaAmount: number) =>
@@ -58,8 +71,8 @@ function hero(me: Me) {
     <h1 id="hi">Hi ${esc(me.name)}</h1>
     ${me.open.length
       ? `<p class="imp-st-can">Retire your open advance to ask again.</p>`
-      : `<p class="imp-st-can">You can ask for up to</p><p class="imp-money imp-money--xl"><span class="imp-hl">${naira(canAsk)}</span></p>`}
-    <p class="imp-muted imp-small">${naira(me.perRequest)} per request · ${left != null ? `${naira(left)} left of ${naira(me.daily)} today` : `${naira(me.daily)} a day`}</p>
+      : `<p class="imp-st-can">You can ask for up to</p><p class="imp-money imp-money--xl"><span class="imp-hl">${lim(canAsk)}</span></p>`}
+    <p class="imp-muted imp-small">${lim(me.perRequest)} per request · ${left != null ? `${lim(left)} left of ${lim(me.daily)} today` : `${lim(me.daily)} a day`}</p>
   </section>`;
 }
 
@@ -81,7 +94,7 @@ function openCard(me: Me) {
   const days = daysSince(o.paid_at);
   return `<section class="imp-slip imp-st-open" aria-labelledby="open-h">
     <div class="imp-st-open__top"><p class="imp-eyebrow" style="margin:0" id="open-h">Open advance</p>${stamp("paid")}</div>
-    <p class="imp-money imp-money--lg" style="margin:.4rem 0 .2rem">${naira(o.amount)}</p>
+    <p class="imp-money imp-money--lg" style="margin:.4rem 0 .2rem">${cash(o.amount)}</p>
     <p style="margin:0">${esc(o.purpose)}</p>
     <p class="imp-muted imp-small">Paid ${day(o.paid_at)} · <b>${days === 0 ? "today" : `${days} day${days === 1 ? "" : "s"} open`}</b> ${txA(o.pay_tx, "view on Celo")}</p>
     <hr class="imp-hr">
@@ -93,22 +106,22 @@ function openCard(me: Me) {
         <img id="preview" alt="Your receipt" hidden>
       </label>
       <div id="readOut" aria-live="polite"></div>
-      <label class="imp-field" id="amtField" hidden><span>Amount on the receipt (₦)</span>
+      <label class="imp-field" id="amtField" hidden><span>Amount on the receipt</span>
         <input class="imp-input imp-input--big" id="amt" name="amount" type="number" inputmode="decimal" min="1" step="any" placeholder="e.g. 7850"></label>
       <button class="imp-btn imp-btn--primary imp-btn--lg imp-btn--block" id="retire" hidden>${icon("receipt")}Yes, retire it</button>
     </form>
     <div id="rcptOut" aria-live="polite"></div>
-    <p class="imp-muted imp-small" style="margin:.75rem 0 0">Paid the vendor in ${LOCAL.token}? Send the transaction hash to the Telegram bot instead.</p>
+    <p class="imp-muted imp-small" style="margin:.75rem 0 0">Paid the vendor in ${token}? Send the transaction hash to the Telegram bot instead.</p>
   </section>`;
 }
 
 function changeCard(me: Me) {
   return `<section class="imp-card imp-st-change" aria-labelledby="ch-h">
     <h2 id="ch-h" class="imp-st-h3">Return your change</h2>
-    <p>You owe <b class="imp-hl">${naira(me.changeOwed)}</b> from your last advance. It goes back to ${esc(me.business)}'s float.</p>
+    <p>You owe <b class="imp-hl">${cash(me.changeOwed)}</b> from your last advance. It goes back to ${esc(me.business)}'s float.</p>
     <div id="retWays"></div>
     <details class="imp-st-other"><summary>Sent it another way?</summary>
-      <p class="imp-small imp-muted">Send ${naira(me.changeOwed)} ${LOCAL.token} on Celo to <span class="imp-addr">${esc(me.storeWallet)}</span>, then paste the transaction hash.</p>
+      <p class="imp-small imp-muted">Send ${cash(me.changeOwed)} ${token} on Celo to <span class="imp-addr">${esc(me.storeWallet)}</span>, then paste the transaction hash.</p>
       <label class="imp-field"><span>Transaction hash</span><input class="imp-input" id="retHash" placeholder="0x…" autocomplete="off"></label>
       <button type="button" class="imp-btn imp-btn--ghost" id="retCheck" style="margin-top:.6rem">I've sent it</button>
     </details>
@@ -122,8 +135,8 @@ function historyCard(me: Me) {
   return `<section aria-labelledby="hist-h"><h2 id="hist-h" class="imp-st-h3">Your history</h2>
     <ul class="imp-st-hist">${h
       .map(
-        (r) => `<li><div>${r.bill ? `<b>${esc(r.purpose)}</b>` : `<b>${naira(r.amount)}</b> <span class="imp-muted">${esc(r.purpose)}</span>`}<br>
-          <span class="imp-small imp-muted">${day(r.created_at)}${r.receipt_amount != null && !r.bill ? ` · receipt ${naira(r.receipt_amount)}` : ""}${r.bill ? " · paid to the biller" : ""}</span>
+        (r) => `<li><div>${r.bill ? `<b>${esc(r.purpose)}</b>` : `<b>${cash(r.amount)}</b> <span class="imp-muted">${esc(r.purpose)}</span>`}<br>
+          <span class="imp-small imp-muted">${day(r.created_at)}${r.receipt_amount != null && !r.bill ? ` · receipt ${cash(r.receipt_amount)}` : ""}${r.bill ? " · paid to the biller" : ""}</span>
           ${r.pay_tx ? `<span class="imp-small"> · ${txA(r.pay_tx, "paid")}</span>` : ""}${r.retire_tx ? `<span class="imp-small"> · ${txA(r.retire_tx, "retired")}</span>` : ""}</div>
           ${stamp(r.status)}</li>`,
       )
@@ -134,7 +147,7 @@ function resultHtml(r: { ok: boolean; message: string; status?: string; tx?: str
   const s = !r.ok ? "refused" : r.status ?? (kind === "receipt" ? "retired" : "paid");
   const checks =
     r.ok && kind === "ask" && (s === "paid" || s === "pending_approval")
-      ? `<ul class="imp-checks" data-tick><li>You're on ${esc(me.business)}'s staff list</li><li>Within your ${naira(me.perRequest)} limit</li><li>Within what's left for today</li><li>No advance waiting for a receipt</li>${s === "pending_approval" ? "<li data-wait>Above the owner's approval amount: asked the owner</li>" : ""}</ul>`
+      ? `<ul class="imp-checks" data-tick><li>You're on ${esc(me.business)}'s staff list</li><li>Within your ${lim(me.perRequest)} limit</li><li>Within what's left for today</li><li>No advance waiting for a receipt</li>${s === "pending_approval" ? "<li data-wait>Above the owner's approval amount: asked the owner</li>" : ""}</ul>`
       : "";
   return `<div class="imp-slip imp-st-result">
     ${checks}
@@ -149,12 +162,13 @@ async function render(): Promise<void> {
     return;
   }
   const me = await api<Me>(`/api/staff/${invite}`);
-  document.title = `${me.business} · petty cash · Imprest`;
+  useMoney(me);
+  document.title = `${me.business} · ${me.version === 2 ? "team float" : "petty cash"} · Imprest`;
   app.innerHTML = `${hero(me)}
     ${me.open.length ? openCard(me) : askCard()}
     ${me.changeOwed > 0 ? changeCard(me) : ""}
     ${historyCard(me)}
-    <p class="imp-st-note">${icon("wallet")}<span>Paid in ${LOCAL.token} to your Celo wallet <span class="imp-addr">${short(me.staffWallet)}</span>${isMiniPay ? " (this MiniPay)" : ", which works in MiniPay"}. Prefer Telegram? Use your invite link.</span></p>`;
+    <p class="imp-st-note">${icon("wallet")}<span>Paid in ${token} to your Celo wallet <span class="imp-addr">${short(me.staffWallet)}</span>${isMiniPay ? " (this MiniPay)" : ", which works in MiniPay"}. Prefer Telegram? Use your invite link.</span></p>`;
 
   // ask
   const form = $<HTMLFormElement>("#askForm");
@@ -207,7 +221,7 @@ async function render(): Promise<void> {
         $("#retire").hidden = false;
         out.innerHTML =
           r.amount != null
-            ? `<div class="imp-note">I read <b>${naira(r.amount)}</b>${r.date ? ` · ${esc(r.date)}` : ""}${r.payee ? ` · ${esc(r.payee)}` : ""}. Is that the total on the receipt? If not, correct it below.</div>`
+            ? `<div class="imp-note">I read <b>${cash(r.amount)}</b>${r.date ? ` · ${esc(r.date)}` : ""}${r.payee ? ` · ${esc(r.payee)}` : ""}. Is that the total on the receipt? If not, correct it below.</div>`
             : `<div class="imp-note imp-note--warn">I couldn't read the total. Type the amount on the receipt below.</div>`;
         $<HTMLInputElement>("#amt").focus();
       } catch (err: any) {
@@ -250,9 +264,9 @@ async function changeFlow(me: Me) {
     for (let i = 0; i < 10; i++) {
       const r = await api(`/api/staff/${invite}/returned`, { method: "POST", body: JSON.stringify({ hash }) }).catch(() => ({ ok: false }));
       if (r.ok) {
-        toast(`Returned ${naira(r.amount)}. Thank you.`);
+        toast(`Returned ${cash(r.amount)}. Thank you.`);
         out.className = "imp-out imp-out--ok";
-        out.textContent = r.stillOwed > 0 ? `Got ${naira(r.amount)}. ${naira(r.stillOwed)} still to return.` : `Got ${naira(r.amount)}. You're all square.`;
+        out.textContent = r.stillOwed > 0 ? `Got ${cash(r.amount)}. ${cash(r.stillOwed)} still to return.` : `Got ${cash(r.amount)}. You're all square.`;
         setTimeout(render, 2500);
         return;
       }
@@ -278,12 +292,14 @@ async function changeFlow(me: Me) {
   };
 
   const ways = $("#retWays");
+  // One-tap return only knows cNGN for now; other currencies use "Sent it another way?".
+  if (me.version === 2 && me.currency !== "cNGN") return;
   const self = `${location.origin}/staff.html#${invite}&return=1`;
   const bare = self.replace(/^https?:\/\//, "");
   const eip681 = `ethereum:${CNGN}@42220/transfer?address=${me.storeWallet}&uint256=${units(me.changeOwed)}`;
   const wallets = await injectedWallets();
   if (wallets.length) {
-    ways.innerHTML = `<p class="imp-small imp-muted">Return ${naira(me.changeOwed)} with:</p><div class="imp-st-wallets"></div>`;
+    ways.innerHTML = `<p class="imp-small imp-muted">Return ${cash(me.changeOwed)} with:</p><div class="imp-st-wallets"></div>`;
     const list = ways.querySelector(".imp-st-wallets")!;
     for (const w of wallets) {
       const btn = document.createElement("button");
@@ -318,7 +334,7 @@ async function changeFlow(me: Me) {
   } else {
     const QRCode = (await import("qrcode")).default;
     const qr = await QRCode.toDataURL(eip681, { margin: 1, width: 220 });
-    ways.innerHTML = `<div class="imp-st-qr"><img src="${qr}" alt="QR code: send ${naira(me.changeOwed)} cNGN to the store wallet" width="180" height="180">
+    ways.innerHTML = `<div class="imp-st-qr"><img src="${qr}" alt="QR code: send ${cash(me.changeOwed)} cNGN to the store wallet" width="180" height="180">
       <p class="imp-small">Scan with your phone wallet; the amount and address are filled in. Or install a wallet extension (Rabby, MetaMask, Zerion…) and reload this page.</p></div>`;
   }
   $("#retCheck").addEventListener("click", () => {
