@@ -1,6 +1,6 @@
 import type { Address, Hex } from "viem";
 import type { DatabaseSync } from "node:sqlite";
-import { erc20Abi, policyAbi, publicClient, TOKENS } from "./chain.js";
+import { erc20Abi, policyAbi, publicClient, teamAbi, TOKENS } from "./chain.js";
 import { config } from "./config.js";
 import { loadSession, runAsAgent } from "./altana.js";
 import { payX402 } from "./x402pay.js";
@@ -11,18 +11,34 @@ import { readReceipt } from "./receipt.js";
 import { confirmOnchain } from "./x402.js";
 import { cngnTransfersIn } from "./onchain.js";
 
+const teamCache = new Map<string, boolean>();
+/** Is this rules contract a v2 team? (It has teamDailyCap; v1 policies have floatDailyCap.) */
+async function isTeam(policy: Address): Promise<boolean> {
+  const k = policy.toLowerCase();
+  if (!teamCache.has(k)) {
+    const ok = await publicClient.readContract({ address: policy, abi: teamAbi, functionName: "teamDailyCap" }).then(() => true, () => false);
+    teamCache.set(k, ok);
+  }
+  return teamCache.get(k)!;
+}
+
 /** The engine's dependencies wired to Celo mainnet, Textile and Altana. */
 export function liveDeps(db: DatabaseSync): Deps {
   return {
     db,
     bufferNaira: config.minCngnBuffer,
     readReceipt: (bytes) => readReceipt(bytes),
-    readTransfers: (hash) => cngnTransfersIn(hash),
+    readTransfers: (hash, token, decimals) => cngnTransfersIn(hash, token, decimals),
+    quoteFor: (team, token, buyUnits) => requestQuote({ apiKey: config.textileApiKey(), taker: team, sellToken: TOKENS.USDT, buyToken: token, buyAmount: buyUnits }),
     confirmTx: process.env.X402_CONFIRM === "off" ? undefined : (hash) => confirmOnchain(hash),
     isTeam: (wallet) => config.teamWallets.includes(wallet.toLowerCase()),
     async readLimits(policy: Address, staff: Address) {
+      // v1 rules (ImprestPolicy) call members `staff`; v2 teams (ImprestTeam) call them `members`, same fields.
+      const v2 = await isTeam(policy);
       const [s, left] = await Promise.all([
-        publicClient.readContract({ address: policy, abi: policyAbi, functionName: "staff", args: [staff] }),
+        v2
+          ? publicClient.readContract({ address: policy, abi: teamAbi, functionName: "members", args: [staff] })
+          : publicClient.readContract({ address: policy, abi: policyAbi, functionName: "staff", args: [staff] }),
         publicClient.readContract({ address: policy, abi: policyAbi, functionName: "remainingToday", args: [staff] }),
       ]);
       const [active, openAdvances, maxOpen, , perRequestCap] = s;
