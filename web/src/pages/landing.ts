@@ -107,7 +107,7 @@ function tracks(p: Proof | null) {
     </ul></article>
     <article class="imp-card"><h3>Smart Agentic Wallets</h3><p class="imp-muted imp-small">Altana · judged by Altana</p><ul class="imp-checks">
       ${line("The agent acts from an Altana wallet on mainnet", `store wallet ${addrA(FACTS.teamStore.wallet)} <span class="imp-tag">team</span>`)}
-      ${line("Session key with a spend cap, contract allowlist and expiry", `USD₮/day cap · 4 allowed calls · 30 days (<a href="#corridor">details</a>)`)}
+      ${line("Session key with a spend cap, contract allowlist and expiry", `USD₮/day cap · 4 allowed calls · 7, 30 or 90 days (<a href="#corridor">details</a>)`)}
       ${line("A revoke transaction stops the agent", `owner page → “Revoke the agent now”`)}
     </ul></article>
     <article class="imp-card"><h3>Both tracks</h3><p class="imp-muted imp-small">Shared requirements</p><ul class="imp-checks">

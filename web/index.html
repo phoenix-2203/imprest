@@ -104,7 +104,7 @@
             <article class="imp-card"><p class="imp-who__role">Staff</p><h3>Asks and retires</h3>
               <ul class="imp-checks"><li>Asks within their limits</li><li>Gets paid to their own wallet</li><li data-no>Can't be paid again before retiring</li><li data-no>Can't reuse a receipt</li></ul></article>
             <article class="imp-card"><p class="imp-who__role">Agent</p><h3>Does the work</h3>
-              <ul class="imp-checks"><li>Converts USD₮ to local stablecoin, up to your daily cap</li><li>Pays and retires through the contract</li><li data-no>Can't add staff or change limits</li><li data-no>Can't send money anywhere else, or after 30 days</li></ul></article>
+              <ul class="imp-checks"><li>Converts USD₮ to local stablecoin, up to your daily cap</li><li>Pays and retires through the contract</li><li data-no>Can't add staff or change limits</li><li data-no>Can't send money anywhere else, or after its key expires</li></ul></article>
             <article class="imp-card"><p class="imp-who__role">Contract</p><h3>Holds the line</h3>
               <ul class="imp-checks"><li>Pays only staff the owner registered</li><li>Caps per request, per day, per team</li><li>One open advance per person</li><li data-no>Can't be changed by the agent</li></ul></article>
           </div>
@@ -164,7 +164,7 @@
               <dl class="imp-dl">
                 <dt>Spend cap</dt><dd>The USD₮ you let it convert per day, set by you when you switch it on.</dd>
                 <dt>Allowed calls</dt><dd>Approve USD₮, swap on the Textile reactor, and <code>disburse</code> / <code>retire</code> on your contract. Nothing else, not even a plain transfer.</dd>
-                <dt>Expiry</dt><dd>30 days, then it stops on its own until you switch it on again.</dd>
+                <dt>Expiry</dt><dd>7, 30 or 90 days, chosen by you. Then it stops on its own until you switch it on again; you get a warning 3 days before.</dd>
                 <dt>Revoke</dt><dd>One transaction from your passkey, on the owner page. Your money stays in your wallet.</dd>
                 <dt>Bills</dt><dd>Airtime and prepaid light, paid to the biller over x402, inside the same cap.</dd>
               </dl>

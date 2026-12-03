@@ -175,16 +175,18 @@ async function fundAndActivateView(me: any) {
       <div><label>Most the whole team can draw in a day (₦)</label><input id=floatCap type=number value=100000 min=1000></div>
       <div><label>Most USD₮ the agent may convert in a day</label><input id=usdtCap type=number value=100 min=1></div>
       <div><label>Ask me before paying more than (₦)</label><input id=approve type=number value=${me.business.approvalOver}></div>
+      <div><label>Agent key lasts</label><select id=keyDays><option value=7>7 days</option><option value=30 selected>30 days</option><option value=90>90 days</option></select></div>
     </div>
     <p><button id=go ${usdt > 0n && celo >= 15 ? "" : "disabled"}>${hasPolicy ? "Switch the agent on" : "Create limits and switch the agent on"}</button></p>
     <div id=out class=msg></div>
-    <p class=muted style="font-size:.85rem">This creates your petty cash rules on Celo, lets them pay out cNGN from your wallet, and gives the agent a 30-day key that can only convert USD₮ (up to your daily cap) and pay staff through those rules. You can switch it off any time.</p>
+    <p class=muted style="font-size:.85rem">This creates your petty cash rules on Celo, lets them pay out cNGN from your wallet, and gives the agent a key (for as long as you choose above) that can only convert USD₮ (up to your daily cap) and pay staff through those rules. You can switch it off any time.</p>
   </div>`;
   $("#refresh").onclick = (e) => (e.preventDefault(), render());
   const go = $<HTMLButtonElement>("#go");
   go.onclick = busy(go, $("#out"), async () => {
     const floatCap = Number($<HTMLInputElement>("#floatCap").value);
     const usdtCap = Number($<HTMLInputElement>("#usdtCap").value);
+    const keyDays = [7, 30, 90].includes(Number($<HTMLSelectElement>("#keyDays").value)) ? Number($<HTMLSelectElement>("#keyDays").value) : 30;
     await api("/api/me", { method: "PATCH", token: store.token, body: JSON.stringify({ approvalOver: Number($<HTMLInputElement>("#approve").value) }) });
     let p = policy as Address;
     if (!hasPolicy) {
@@ -203,7 +205,7 @@ async function fundAndActivateView(me: any) {
       signer: a.signer,
       sessionSigner: agentSigner(me.sessionKey),
       permissions: agentPermissions(p, usdtCap),
-      expiry: Math.floor(Date.now() / 1000) + 30 * 86400,
+      expiry: Math.floor(Date.now() / 1000) + keyDays * 86400,
       feeToken: TOKENS.USDT,
       x402Tokens: [TOKENS.USDT], // bills: lets the agent's key sign USD₮ payments to billers, inside the same daily cap
     });
