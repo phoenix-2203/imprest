@@ -240,18 +240,69 @@ export function makeBot(deps: Deps): Bot & { hooks: BotHooks } {
     await afterOutcome(out.request, out);
   }
 
+  /**
+   * Receipts are read first and the staff member confirms the amount (as on the web) before it's judged.
+   * A caption with the amount skips the question.
+   */
+  const pendingReceipts = new Map<string, { s: Staff; saved: { file: string; bytes: Uint8Array }; reading: any; at: number; typing?: boolean }>();
+  const judgeHeld = async (ctx: Context, key: string, claimed: number | null) => {
+    const p = pendingReceipts.get(key);
+    if (!p) return ctx.reply("That receipt timed out. Send the photo again.");
+    pendingReceipts.delete(key);
+    const held = p.reading ? { ...deps, readReceipt: async () => p.reading } : deps;
+    await ctx.replyWithChatAction("typing").catch(() => {});
+    const out = await submitReceipt(held, p.s.id, p.saved.bytes, p.saved.file, claimed);
+    const owedNow = out.request?.status === "retired" ? changeOwed(db, p.s.id) : 0;
+    await ctx.reply(out.message + (out.request?.retire_tx && out.request.status === "retired" ? `\n${tx(out.request.retire_tx)}` : ""), {
+      link_preview_options: { is_disabled: true },
+      reply_markup: returnButton(p.s.invite_token, owedNow),
+    });
+    await afterOutcome(out.request, out);
+  };
+
   bot.on("message:photo", async (ctx) => {
     const s = staffOf(ctx);
     if (!s) return ctx.reply("You're not on a petty cash list yet.");
     const saved = await saveReceipt(ctx);
     const n = Number((ctx.message.caption ?? "").replace(/[₦,\s]/g, ""));
     await ctx.reply("Reading your receipt…");
-    return doReceipt(ctx, s, saved, n > 0 ? n : null);
+    if (n > 0 || !deps.readReceipt) return doReceipt(ctx, s, saved, n > 0 ? n : null);
+    const reading = await deps.readReceipt(saved.bytes).catch(() => null);
+    const key = String(ctx.from!.id);
+    pendingReceipts.set(key, { s, saved, reading, at: Date.now() });
+    const amount = reading?.amount ?? null;
+    if (amount == null) {
+      pendingReceipts.get(key)!.typing = true;
+      return ctx.reply("I couldn't read the total on that receipt. Type the amount it shows (e.g. 1500).");
+    }
+    const details = [reading!.date, reading!.payee].filter(Boolean).join(" · ");
+    return ctx.reply(`I read ₦${fmt(amount)}${details ? ` · ${details}` : ""}. Is that the total on the receipt?`, {
+      reply_markup: new InlineKeyboard().text(`✅ Yes, ₦${fmt(amount)}`, "rc:y").text("✏️ Different amount", "rc:n"),
+    });
+  });
+
+  bot.callbackQuery(/^rc:(y|n)$/, async (ctx) => {
+    await ctx.answerCallbackQuery();
+    await ctx.editMessageReplyMarkup().catch(() => {});
+    const key = String(ctx.from.id);
+    const p = pendingReceipts.get(key);
+    if (!p || Date.now() - p.at > 15 * 60_000) return ctx.reply("That receipt timed out. Send the photo again.");
+    if (ctx.match[1] === "n") {
+      p.typing = true;
+      return ctx.reply("Type the amount on the receipt (e.g. 1500).");
+    }
+    return judgeHeld(ctx, key, p.reading?.amount ?? null);
   });
 
   bot.on("message:text", async (ctx) => {
     const s = staffOf(ctx);
     if (!s) return ctx.reply("You're not on a petty cash list yet. Ask your employer for your invite link.");
+    const waiting = pendingReceipts.get(String(ctx.from.id));
+    if (waiting?.typing) {
+      const n = Number(ctx.message.text.replace(/[₦,\s]/g, ""));
+      if (!(n > 0)) return ctx.reply("Type just the amount on the receipt, e.g. 1500.");
+      return judgeHeld(ctx, String(ctx.from.id), n);
+    }
     const hash = ctx.message.text.trim().match(/^0x[0-9a-fA-F]{64}$/)?.[0];
     if (hash) {
       await ctx.replyWithChatAction("typing");
