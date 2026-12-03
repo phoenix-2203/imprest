@@ -11,8 +11,9 @@ import { parseReading } from "./receipt.js";
 export type FiddleCase = "over" | "open" | "dup" | "stranger" | "fair";
 export type FiddleStep = { said: string; ok: boolean; status: string | null; reply: string; read?: { amount: number | null; date: string | null; payee: string | null; reference: string | null } };
 
+const today = () => new Date().toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric", timeZone: "UTC" });
 const RECEIPT = (amount: string) => `CITY FUEL STATION, MAIN ROAD
-Date: 29 Nov 2026 14:32
+Date: ${today()} 14:32
 PMS / DIESEL AGO 8.9L
 TOTAL PAID ${amount}
 POS Transfer Successful
