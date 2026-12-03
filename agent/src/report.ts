@@ -100,11 +100,26 @@ export function bookHtml(book: Book, csvHref: string): string {
       .join("") || "<li>None yet</li>";
   return `<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
 <title>${esc(book.business)} · petty cash book ${esc(book.month)}</title>
-<style>body{font:15px/1.5 system-ui,sans-serif;max-width:960px;margin:2rem auto;padding:0 1rem;color:#1a1a1a}h1{font-size:1.4rem;margin:0}
-.k{display:flex;gap:1rem;flex-wrap:wrap;margin:1.2rem 0}.k div{border:1px solid #ddd;border-radius:8px;padding:.6rem .9rem}.k b{display:block;font-size:1.2rem}
-table{border-collapse:collapse;width:100%;font-size:14px}td,th{border-bottom:1px solid #eee;padding:.4rem;text-align:left}.n{text-align:right}a{color:#0a6}
-.cols{display:flex;gap:2rem;flex-wrap:wrap}@media print{a{color:inherit}}</style></head><body>
-<h1>${esc(book.business)}: petty cash book</h1><p>${esc(book.month)} · every payment and retirement is on Celo and linked below · <a href="${esc(csvHref)}">Download CSV</a></p>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="preload" href="/fonts/geist.woff2" as="font" type="font/woff2" crossorigin>
+<style>@font-face{font-family:Geist;src:url(/fonts/geist.woff2) format("woff2");font-weight:100 900}
+@font-face{font-family:"Geist Mono";src:url(/fonts/geist-mono.woff2) format("woff2")}
+*{box-sizing:border-box}body{font:15px/1.5 Geist,system-ui,sans-serif;max-width:1000px;margin:0 auto;padding:2rem 1.25rem 4rem;color:#0b1f17;background:#fbfcfa}
+.lh{display:flex;justify-content:space-between;align-items:flex-end;gap:1rem;flex-wrap:wrap;padding-bottom:1rem;border-bottom:3px double #0b1f17}
+.lh small{display:block;color:#4a5a53;font:600 12px "Geist Mono",monospace;letter-spacing:.08em;text-transform:uppercase}
+h1{font-size:2rem;letter-spacing:-.045em;margin:.2rem 0 0}h3{letter-spacing:-.02em;margin:.2rem 0 .4rem}
+.k{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:.75rem;margin:1.25rem 0}
+.k div{background:#fff;border:1px solid #e3e9e5;border-radius:16px;padding:.8rem 1rem;color:#4a5a53;font-size:13px}
+.k div:first-child{background:linear-gradient(135deg,#ff8a4c,#ff5e3a 45%,#c2337a);color:#fff;border:0}
+.k b{display:block;font-size:1.5rem;letter-spacing:-.04em;color:inherit}.k div:not(:first-child) b{color:#0b1f17}
+table{border-collapse:collapse;width:100%;font-size:14px;background:#fff;border:1px solid #e3e9e5;border-radius:16px;overflow:hidden}
+td,th{border-bottom:1px solid #e3e9e5;padding:.55rem .7rem;text-align:left;font-variant-numeric:tabular-nums}
+th{font:600 11px "Geist Mono",monospace;letter-spacing:.06em;text-transform:uppercase;color:#4a5a53}
+.n{text-align:right}a{color:#0a6b57}.cols{display:flex;gap:2.5rem;flex-wrap:wrap;margin-bottom:1rem}.cols ul{padding-left:1.1rem;margin:0}
+.btn{display:inline-block;background:#0b1f17;color:#fff;border-radius:999px;padding:.45rem .9rem;text-decoration:none;font-weight:600;font-size:13px}
+@media print{@page{size:A4;margin:14mm}body{background:#fff;padding:0;max-width:none;font-size:11px}.btn{display:none}a{color:inherit;text-decoration:none}
+.k div:first-child{background:#fff;color:#0b1f17;border:1px solid #0b1f17}table{border-radius:0}tr{break-inside:avoid}}</style></head><body>
+<div class=lh><div><small>Petty cash book · ${esc(book.month)}</small><h1>${esc(book.business)}</h1></div><div><a class=btn href="${esc(csvHref)}">Download CSV</a> <button type=button class=btn onclick="print()" style="border:0;cursor:pointer;font:inherit;font-weight:600;font-size:13px">Print</button></div></div>
+<p style="color:#4a5a53">Every payment and retirement is on Celo and linked below. Kept by Imprest.</p>
 <div class=k><div>Advanced<b>${naira(t.advanced)}</b></div><div>Backed by receipts<b>${naira(t.spent)}</b></div>
 <div>Change due back<b>${naira(t.changeDue)}</b></div><div>Still open<b>${naira(t.unretired)}</b>${t.unretiredCount} advance(s)</div></div>
 <div class=cols><div><h3>By category</h3><ul>${list(book.byCategory)}</ul></div><div><h3>By staff</h3><ul>${list(book.byStaff)}</ul></div></div>
