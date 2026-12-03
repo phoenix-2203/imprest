@@ -6,7 +6,7 @@ import { conversionCalls, type Call, type FirmQuote } from "./textile.js";
 import { now, type Business, type PettyRequest, type Staff } from "./db.js";
 import { judge, referenceIn, fingerprint, type Reading } from "./receipt.js";
 import { describeBill, type Bill, type BillReceipt } from "./bills.js";
-import { currency, money, units } from "./currencies.js";
+import { currency, limitMoney, reqMoney, money, units } from "./currencies.js";
 import { teamAbi } from "./chain.js";
 
 /** What the engine needs from the outside world; swapped for fakes in tests. */
@@ -60,10 +60,10 @@ function logTx(d: Deps, hash: Hex, businessId: number, kind: string, detail: str
 export async function ask(d: Deps, staffId: number, text: string, category?: Category): Promise<Outcome> {
   const found = parseRequest(text);
   const parsed = found && category ? { ...found, category } : found;
-  if (!parsed) return { ok: false, message: 'Tell me the amount and what it\'s for, e.g. "8000 diesel for generator".' };
+  if (!parsed) return { ok: false, message: 'Tell me the amount and what it\'s for, e.g. "120 design assets".' };
   const s = getStaff(d, staffId);
   const b = getBusiness(d, s.business_id);
-  if (!b.policy || !b.session_json) return { ok: false, message: "Petty cash isn't set up for this business yet." };
+  if (!b.policy || !b.session_json) return { ok: false, message: "The agent isn't switched on for this team yet." };
 
   const raw = await d.readLimits(b.policy as Address, s.wallet as Address);
   const limits: Limits = {
@@ -173,7 +173,7 @@ export async function pay(d: Deps, requestId: number): Promise<Outcome> {
       ? `The float is low: this needs ${(Number(short[1]) / 1e6).toFixed(2)} USD₮ but the wallet holds ${(Number(short[2]) / 1e6).toFixed(2)}. Top up USD₮ on Celo to ${b.wallet}`
       : plainReason(raw);
     d.db.prepare("UPDATE requests SET status = 'failed', note = ? WHERE id = ?").run(note, requestId);
-    const staffMsg = short ? "The petty cash float is low right now. I've asked the owner to top it up; try again soon." : "I couldn't send it just now. The owner has been told.";
+    const staffMsg = short ? "The team float is low right now. I've asked the owner to top it up; try again soon." : "I couldn't send it just now. The owner has been told.";
     return { ok: false, message: staffMsg, request: getRequest(d, requestId) };
   }
 }
@@ -196,7 +196,7 @@ export async function askBill(d: Deps, staffId: number, bill: Bill): Promise<Out
   if (!d.payBill) return { ok: false, message: "Bills aren't switched on for this business." };
   const s = getStaff(d, staffId);
   const b = getBusiness(d, s.business_id);
-  if (!b.policy || !b.session_json) return { ok: false, message: "Petty cash isn't set up for this business yet." };
+  if (!b.policy || !b.session_json) return { ok: false, message: "The agent isn't switched on for this team yet." };
   const raw = await d.readLimits(b.policy as Address, s.wallet as Address);
   const used = billsToday(d, b.id, s.id);
   const limits: Limits = {
@@ -214,7 +214,7 @@ export async function askBill(d: Deps, staffId: number, bill: Bill): Promise<Out
     .prepare("INSERT INTO requests (business_id, staff_id, amount, purpose, category, status, onchain_id, memo, bill_json, created_at) VALUES (?, ?, ?, ?, 'bills', ?, ?, '', ?, ?)")
     .run(b.id, s.id, bill.amount, purpose, status, tempId(), JSON.stringify(bill), now());
   const id = Number(info.lastInsertRowid);
-  if (verdict.needsOwner) return { ok: true, message: `${purpose} is above ₦${fmt(b.approval_over)}, so I've asked the owner.`, request: getRequest(d, id) };
+  if (verdict.needsOwner) return { ok: true, message: `${purpose} is above ${limitMoney(b, b.approval_over)}, so I've asked the owner.`, request: getRequest(d, id) };
   return payBill(d, id);
 }
 
@@ -326,7 +326,7 @@ export async function submitReceipt(d: Deps, staffId: number, receipt: Uint8Arra
     if (used) return { ok: false, message: "That receipt has already been used to retire another advance.", request: getRequest(d, r.id) };
   }
   d.db.prepare("UPDATE requests SET receipt_reading = ?, receipt_path = ?, receipt_ref = ? WHERE id = ?").run(JSON.stringify(stored), receiptPath, ref, r.id);
-  const verdict = judge(reading, { amount: r.amount, paidAt: r.paid_at ?? r.created_at }, claimed, text);
+  const verdict = judge(reading, { amount: r.amount, paidAt: r.paid_at ?? r.created_at }, claimed, text, (n) => reqMoney(r, n));
   if (verdict.action === "reject") return { ok: false, message: verdict.message, request: getRequest(d, r.id) };
   if (verdict.action === "review") {
     d.db.prepare("UPDATE requests SET status = 'review', review_reason = ?, receipt_amount = ? WHERE id = ?").run(verdict.reason, verdict.spent, r.id);
@@ -351,7 +351,7 @@ export async function decideReceipt(d: Deps, requestId: number, accept: boolean)
 export async function retire(d: Deps, staffId: number, receipt: Uint8Array, spent: number, receiptPath: string, requestId?: number): Promise<Outcome> {
   const r = (requestId != null ? getRequest(d, requestId) : openAdvance(d, staffId)) as PettyRequest | undefined;
   if (!r) return { ok: false, message: "You have no open advance to retire." };
-  if (spent > r.amount) return { ok: false, message: `The receipt shows more than the ₦${fmt(r.amount)} advance. Send the right amount.` };
+  if (spent > r.amount) return { ok: false, message: `The receipt shows more than the ${reqMoney(r, r.amount)} advance. Send the right amount.` };
   const b = getBusiness(d, r.business_id);
   const receiptHash = keccak256(concat([keccak256(receipt), toHex(`:${spent}`)]));
   // Same retire(bytes32,uint128,bytes32) on v1 and v2; v2 counts in the advance's own currency.
@@ -361,17 +361,17 @@ export async function retire(d: Deps, staffId: number, receipt: Uint8Array, spen
   d.db
     .prepare("UPDATE requests SET status = 'retired', receipt_path = ?, receipt_amount = ?, receipt_hash = ?, retire_tx = ?, retired_at = ? WHERE id = ?")
     .run(receiptPath, spent, receiptHash, tx, now(), r.id);
-  logTx(d, tx, b.id, "retire", `₦${spent} of ₦${r.amount}`, null);
+  logTx(d, tx, b.id, "retire", `${reqMoney(r, spent)} of ${reqMoney(r, r.amount)}`, null);
   const change = r.amount - spent;
   return {
     ok: true,
-    message: change > 0 ? `Retired. Please return ₦${fmt(change)} change to the float.` : "Retired. Thank you.",
+    message: change > 0 ? `Retired. Please return ${reqMoney(r, change)} change to the float.` : "Retired. Thank you.",
     request: getRequest(d, r.id),
   };
 }
 
 /**
- * Retire with a transaction hash: the staff member paid the vendor in cNGN onchain. The chain itself
+ * Retire with a transaction hash: the member paid the vendor onchain in their advance's currency. The chain itself
  * proves who paid, whom, how much and when, so no photo is needed.
  */
 export async function retireWithTx(d: Deps, staffId: number, hash: Hex): Promise<Outcome> {
@@ -388,10 +388,10 @@ export async function retireWithTx(d: Deps, staffId: number, hash: Hex): Promise
   const mine = transfers.filter(
     (t) => t.from.toLowerCase() === s.wallet.toLowerCase() && ![b.wallet, b.policy ?? ""].map((x) => x.toLowerCase()).includes(t.to.toLowerCase()),
   );
-  if (!mine.length) return { ok: false, message: "I can't see a cNGN payment from your wallet to a vendor in that transaction." };
+  if (!mine.length) return { ok: false, message: `I can't see a ${cur.name} payment from your wallet to a vendor in that transaction.` };
   if (time < (r.paid_at ?? r.created_at)) return { ok: false, message: "That payment was made before this advance was paid." };
   const spent = Math.round(mine.reduce((n, t) => n + t.amount, 0) * 100) / 100;
-  if (spent > r.amount) return { ok: false, message: `That payment is ₦${fmt(spent)}, more than your ₦${fmt(r.amount)} advance.` };
+  if (spent > r.amount) return { ok: false, message: `That payment is ${reqMoney(r, spent)}, more than your ${reqMoney(r, r.amount)} advance.` };
   d.db.prepare("UPDATE requests SET receipt_ref = ?, receipt_reading = ? WHERE id = ?").run(ref, JSON.stringify({ amount: spent, kind: "onchain", payee: mine[0].to, date: new Date(time * 1000).toISOString().slice(0, 10) }), r.id);
   return retire(d, staffId, new TextEncoder().encode(ref), spent, "", r.id);
 }
