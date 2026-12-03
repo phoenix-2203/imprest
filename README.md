@@ -1,108 +1,111 @@
 # Imprest
 
-**Petty cash that keeps its own books.**
+**Team money with proof of every spend.**
 
-Staff ask for petty cash on Telegram: *"8000 diesel for generator"*. An agent checks the request against limits the owner set, pays the staff member in **cNGN** from a float the business keeps in **USD₮**, and won't pay them again until they **retire** the advance with a receipt. Every payment and retirement is on Celo. At month-end the petty cash book is already written.
+One dollar float for a crypto team. Members ask for what they need in their own currency: *"50 team lunch"* in reais, *"10,000 venue deposit"* in naira, *"20 domain"* in dollars. An agent checks the request against limits a contract enforces, buys the member's currency on Textile FX from the team's own wallet, and pays them. It won't pay them again until they **prove the spend**, with the vendor payment's transaction hash or a receipt photo. Every payment, every swap and every proof is on Celo, and the team's book writes itself.
 
-Built on Celo mainnet for **Agents Open for Business** (Loops House) · Tracks: **Stablecoin Corridors (Textile FX)** and **Altana Smart Agentic Wallets**.
+Built on Celo mainnet for **Agents Open for Business** (Loops House) · Tracks: **Stablecoin Corridors (Textile FX)** and **Altana Smart Agentic Wallets** · ERC-8004 agent **[#10224](https://8004scan.io/agents/celo/10224)**
+
+Live: [imprest.duckdns.org](https://imprest.duckdns.org)
 
 ---
 
 ## The problem
 
-Almost every small Nigerian business runs on petty cash: diesel for the generator, transport, a quick repair, office supplies. The owner hands out cash or makes transfers; staff are meant to bring receipts.
+Crypto teams, DAOs, hackathon crews and remote contributors keep their money in dollars and spend it everywhere else.
 
-- Money leaks. Receipts go missing, or the same receipt shows up twice.
-- Month-end is guesswork: nobody can say where the cash went.
-- The float loses value while it sits in naira.
-- When someone leaves, there's no clean way to cut them off.
+- **Small spends are a pain.** A domain, a venue deposit, a team lunch: someone waits days for multisig signers, or fronts the money and waits weeks to be paid back.
+- **Everyone is paid in the wrong currency.** The treasury holds USD₮, the vendor in Lagos or São Paulo wants naira or reais, and the member absorbs the conversion.
+- **Nobody can prove where it went.** Receipts go missing, or one receipt covers two claims. Month-end is guesswork.
+- **There's no clean way to cut someone off.** When a contributor leaves, their access to the team wallet doesn't.
 
-"Imprest" is the accounting name for the fix accountants already use on paper: a fixed float, topped up, with every advance *retired* against a receipt. Imprest the app enforces it with a contract and runs it with an agent.
+"Imprest" is the accountant's name for the fix that has worked on paper for a century: a fixed float, topped up, with every advance *retired* (closed) against proof of the spend. Imprest the app enforces it with a contract, runs it with an agent, and pays each member in their own money.
 
 ## How it works
 
 ```
-Staff (Telegram / web)          Agent (Imprest)                         Celo mainnet
-"8000 diesel for gen"  ──►  parse · check limits ──────────────►  ImprestPolicy.disburse  ──► cNGN to staff
-                            float short of cNGN? ─► Textile FX RFQ ─► USD₮ → cNGN (one atomic batch)
-receipt photo          ──►  OCR · rules · owner review ──────────►  ImprestPolicy.retire (receipt hash)
-                            confirm each tx via Chainstack on buy (x402, USD₮)
-Owner (Telegram / web)      approve big requests · accept/reject doubtful receipts · revoke the agent
+Member (web / Telegram)        Agent (Imprest)                                Celo mainnet (one atomic batch)
+"50 team lunch" (in R$)  ──►  parse · firm Textile quote (team wallet as taker)
+                              · check limits in dollars · owner approval if large
+                                                                   ──►  ImprestTeam.mark(wBRL)
+                                                                        USD₮ approve → Textile swap → reset approval
+                                                                        ImprestTeam.advance → wBRL to the member
+vendor tx hash / receipt ──►  read it on Celo (or OCR the photo) · rules ──►  ImprestTeam.retire (proof hash)
+Owner (web / Telegram)        approve big requests · check doubtful receipts · revoke the agent in one tap
 ```
 
 | Piece | What it does |
 |---|---|
-| **Owner's Altana wallet** | The float, in USD₮. Created with a passkey in the browser; the owner holds the only admin key. |
-| **Agent session (Altana)** | A 30-day key the owner grants. It may only approve USD₮, swap on the Textile reactor (capped per day in USD₮), and call `disburse` / `retire` on the policy. Not `setStaff`, not token transfers. Revoked in one transaction. |
-| **`ImprestPolicy` (our contract)** | Who can be paid and how much: only staff the owner registered, per-request and per-day caps per person, a daily cap for the whole float, and **no new advance while one is unretired**. |
-| **Textile FX** | When the float is short of cNGN, the agent takes a firm RFQ quote and runs approve exact amount → swap → reset approval as one atomic batch. Refuses quotes from an unknown reactor. Requests below Textile's minimum buy the minimum; the rest stays in the float. |
-| **Receipt checks** | OCR, then rules: the amount must be on the receipt and match what staff typed, can't exceed the advance, must have a date on or after the advance, must look like a receipt (shop/recipient, date, reference, payment words). One receipt, one advance: its NIBSS session ID / reference can't retire a second advance. Anything doubtful goes to the owner with the photo. |
-| **x402 on buy** | After every payout and retirement the agent pays $0.01 (USD₮) to Chainstack on buy to confirm the transaction onchain, independently of its own RPC. |
-| **Petty cash book** | Month-end HTML/CSV: every advance, what the receipts support, change owed back, what's still open, each line linked to Celo. |
-| **Proof page** | Every transaction we sent (conversions, payouts, retirements, revokes), our own tests labelled `team`, x402-confirmed ones marked; each visitor's browser checks the attribution tag itself. |
-| **Owner dashboard** | Float, today's spend against the team cap, a *Needs you* queue to approve requests and accept or reject doubtful receipts from the web (staff are told on Telegram), agent key days left with a Telegram warning 3 days before expiry, one-tap revoke. |
-| **Staff app** | Phone-first web app (works inside MiniPay): ask, see the rule checks, snap the receipt, confirm the amount Imprest read, return change from any wallet. |
-| **Try to fiddle it** | On the landing page, the real request and receipt rules run against a throwaway demo store: over the limit, a second advance, a reused receipt, a stranger. Nothing is sent on Celo. |
+| **Team wallet (Altana)** | The float, in USD₮. Created with a passkey in the browser; the owner holds the only admin key. Listed on ERC-8004 as agent #10224. |
+| **Agent key (Altana session)** | A key the owner grants for 7, 30 or 90 days. It may only approve USD₮, swap on the Textile reactor (capped per day in USD₮), and call `mark` / `advance` / `retire` on the team contract. Not `setMember`, not token transfers. Revoked in one transaction; a fresh key is issued after a revoke. |
+| **`ImprestTeam` (our contract)** | Who can be paid, in what, and how much: only members the owner registered, per-request and daily caps per member and a daily cap for the team, **all in dollars**, and **no new advance while one is still open**. For any currency but USD₮ it measures what the team wallet really spent between `mark` and `advance` (balance changes, in the same transaction), so the agent can't understate a payout, and tokens bought earlier can't be passed off as a free one. The contract never holds money. |
+| **Textile FX** | Firm RFQ quote for the exact amount the member asked for, with the team wallet as taker, so Textile sees the float's own dollars. One quote per request: the price the limits were checked on is the price paid. Refuses quotes from any reactor but Textile's. Seven payout currencies: USD₮, cNGN, IDRX, wBRL, wARS, wMXN, wCOP. |
+| **Proof of spend** | Best: the member pays the vendor from their own wallet and pastes the transaction hash; Imprest reads it on Celo (from their wallet, in the advance's currency, to someone outside the team, after the advance, not more than it, never used before). Or a receipt photo: OCR, then rules (amount, date, a shop and a reference; one receipt per advance). Anything doubtful goes to the owner. |
+| **Owner dashboard** | Float and today's spend against the team cap, a *Needs you* queue (approve requests, accept or reject receipts), members with their payout currency and dollar limits, agent key days left, one-tap revoke, ERC-8004 registration. |
+| **Member page** | Phone-first. Ask in their own currency with the live rate and a dollar check as they type, see the rule checks, prove the spend, return change from any wallet. |
+| **Receipts and records** | A printable receipt for every payout (amount, cost to the team, rate, proof, change, links to Celo), a PDF statement and a CSV of every payout so far, for the owner (whole team) and each member (their own), and a monthly spending book. |
+| **x402 on buy** | After every payout and retirement the agent pays $0.01 (USD₮) to Chainstack on buy to confirm the transaction independently of its own RPC. |
+| **Proof page** | Every transaction Imprest sent, our own tests labelled `team`; each visitor's browser checks the attribution tag itself. |
+| **Try to fiddle it** | On the landing page, the real request and receipt rules run against a throwaway demo team: over the limit, a second advance, a reused receipt, a stranger. Nothing is sent on Celo. |
 
 ### Two layers of limits, on purpose
 
-Altana caps what the agent can *convert* (USD₮ per day) and which contracts it can call, but it can't say *which people* get paid, and it only sees spending inside `execute`. `ImprestPolicy` caps the *people*: registered staff, per-person and float caps, receipt gating. Together, a compromised agent key can't pay anyone the owner didn't register, can't pay more than their limits, and can't convert more than the owner's daily USD₮ cap.
+Altana limits what the agent's key can do: which contracts and functions it can call, and how much USD₮ it can move per day. `ImprestTeam` limits the people: who can be paid, in which currencies, how much in dollars, and whether they still owe proof. A leaked agent key can't pay anyone the owner didn't register, can't pay more than their limits, and can't move more than the owner's daily USD₮ cap.
 
 ### What it doesn't claim
 
-A carefully edited receipt can't be detected by OCR. Imprest makes fraud **small, slow and visible** instead: exposure is capped per person onchain, one receipt per advance, every retired receipt goes to the owner's phone, and every naira is on a public ledger.
-
-## Screens
-
-| Landing | Staff app (sample data) |
-|---|---|
-| ![Landing](docs/design/landing.png) | ![Staff app](docs/design/staff.png) |
-| **Try to fiddle it** | **Proof** |
-| ![Try to fiddle it](docs/design/fiddle.png) | ![Proof page](docs/design/proof.png) |
-
-Design notes: [docs/design/BRIEF.md](docs/design/BRIEF.md).
-
-## Roadmap
-
-- More corridors: staff paid in other local stablecoins as Textile FX adds them; the float stays in dollars (`web/src/content/corridors.ts`).
-- Cash-out to a bank account once Textile's ramp supports Celo.
-- Bills paid straight to the biller over x402 (airtime, prepaid electricity): built and tested, switched off until the bill provider is back (`BILLS=on`).
+A carefully edited receipt photo can't be caught by reading it. That's why the vendor transaction hash is the main proof, and why exposure is capped per member on chain, one proof closes one advance, every proof reaches the owner, and every payment is on a public ledger. Fraud stays small, slow and visible.
 
 ## Live on Celo mainnet
 
 | | Address / tx |
 |---|---|
-| ImprestFactory | [`0x7e8DEA3FF18Cb2c267Fca6f0814DC2c55F1A25FC`](https://celoscan.io/address/0x7e8DEA3FF18Cb2c267Fca6f0814DC2c55F1A25FC) |
-| Test store wallet (Altana, team) | [`0xB8CF50adcd23ab9DA5987033be829c99f0299F21`](https://celoscan.io/address/0xB8CF50adcd23ab9DA5987033be829c99f0299F21) |
-| Test store policy (team) | [`0x912784F74e70B81d82E41ff60FdbCBDfB289E4d8`](https://celoscan.io/address/0x912784F74e70B81d82E41ff60FdbCBDfB289E4d8) |
-| First Textile conversion (team) | [`0x5aad…840d`](https://celoscan.io/tx/0x5aad7d9751f211b3016b83ae77f0ba18aafa21d7df814c4e2b7c2a19dba1840d): 1.389 USD₮ → ₦2,000 cNGN |
-| First payout (team) | [`0xd457…7b60`](https://celoscan.io/tx/0xd457ae63293c67b069a3af3d70dedc51222af0f121750924031f18233ef27b60) |
+| ImprestTeamFactory | [`0xa369d07abcbe52f7f4a0749f16ce6c68d16c43ea`](https://celoscan.io/address/0xa369d07abcbe52f7f4a0749f16ce6c68d16c43ea) |
+| Team wallet (Altana, our test team) · ERC-8004 #10224 | [`0x2aD342e0E8BcEAA2e4E31A29250b0b5800de52a0`](https://celoscan.io/address/0x2aD342e0E8BcEAA2e4E31A29250b0b5800de52a0) |
+| Its team contract | [`0x50a8e937b4864d60820d50c226f08528e05d2540`](https://celoscan.io/address/0x50a8e937b4864d60820d50c226f08528e05d2540) |
+| First team payout: R$5.70 wBRL via Textile, cost $1.02 | [`0x67a8…bf38`](https://celoscan.io/tx/0x67a865ab32e7bbb0c3f6e4c844798aaf37135511e58fc73b41752cb7b299bf38) |
+| Its proof of spend, closed on chain | [`0xfcf8…e535`](https://celoscan.io/tx/0xfcf8be05dbce35d9f701905d88a5fbdb66d763fa45ac0dcb25694fa92e24e535#eventlog) |
+| Textile LimitOrderReactor | [`0xa9AA0a64769cBed4d3B1Ceb4Df01CdE915C235b3`](https://celoscan.io/address/0xa9AA0a64769cBed4d3B1Ceb4Df01CdE915C235b3) |
 
-Every transaction carries the ERC-8021 tag `altana,imprest,celo_9bf0687adf2f` (Altana SDK `appCode`; read with `verifyIntents` in `celo-org/attribution-tags`). Altana registers each store wallet's ERC-8004 identity on first use. Transactions from real users are listed on the proof page.
+Earlier, naira-only version (v1, still supported for existing stores): ImprestFactory [`0x7e8D…25FC`](https://celoscan.io/address/0x7e8DEA3FF18Cb2c267Fca6f0814DC2c55F1A25FC), first conversion [`0x5aad…840d`](https://celoscan.io/tx/0x5aad7d9751f211b3016b83ae77f0ba18aafa21d7df814c4e2b7c2a19dba1840d) (1.389 USD₮ → ₦2,000 cNGN).
+
+Every transaction carries the ERC-8021 tag `altana,imprest,celo_9bf0687adf2f` (Altana SDK `appCode`; read with `verifyIntents` in `celo-org/attribution-tags`). Celoscan shows Altana's relayer as the sender; the signer is the team wallet. Transactions from real users are listed on the [proof page](https://imprest.duckdns.org/proof.html).
 
 ## Track requirements
 
 **Stablecoin Corridors (Textile FX)**
-- Tagged Textile FX conversion USD₮ → cNGN on mainnet, inside the product flow ✓
-- Local stablecoin (cNGN) payments to recipients outside the team (staff) ✓
-- ERC-8004 identity ✓ · no arbitrage, no self-trading, Imprest is a taker only ✓
+- Textile FX conversions inside the product flow, USD₮ → the member's currency (cNGN, IDRX, wBRL, wARS, wMXN, wCOP), tagged, on mainnet ✓
+- Local stablecoin payouts to people outside the team wallet (members) ✓
+- Taker only: no arbitrage, no self-trading; quotes must settle on Textile's reactor ✓
+- ERC-8004 identity (#10224) ✓
 
 **Altana Smart Agentic Wallets**
-- Agent acts from an Altana wallet on mainnet ✓
-- Session key with a spend cap, contract allowlist and expiry ✓
-- Revoke transaction stops the agent (owner page → *Revoke the agent now*) ✓
-- ERC-8004 identity ✓
+- The agent acts from a non-custodial Altana wallet on mainnet ✓
+- Session key with a USD₮ spend cap, a contract and function allowlist, and an expiry, enforced on chain ✓
+- One revoke transaction stops the agent (owner page → *Revoke the agent now*); a new key is issued afterwards ✓
+- Pays its own way over x402 (Chainstack on buy) inside the cap ✓
+- ERC-8004 identity (#10224) ✓
+
+## Screens
+
+| Landing | Member page |
+|---|---|
+| ![Landing](docs/design/landing.png) | ![Member page](docs/design/staff.png) |
+| **Try to fiddle it** | **Proof** |
+| ![Try to fiddle it](docs/design/fiddle.png) | ![Proof page](docs/design/proof.png) |
+
+Design notes: [docs/design/BRIEF.md](docs/design/BRIEF.md).
 
 ## Repo
 
 ```
-contracts/  ImprestPolicy, ImprestFactory + tests (hardhat, solc-js)
-agent/      engine, Textile + Altana + buy wiring, Telegram bot, HTTP API, receipts, reports + tests
-web/        owner setup & dashboard, staff page (works in MiniPay), proof page (Vite)
+contracts/  ImprestTeam + ImprestTeamFactory (v2, any currency), ImprestPolicy + ImprestFactory (v1), tests (hardhat)
+agent/      engine, Textile + Altana + buy wiring, Telegram bot, HTTP API, receipts and records, reports + tests
+web/        landing, owner setup & dashboard, member page, proof page (Vite)
 deploy/     systemd unit, Caddy example, VPS guide
 ```
 
-Tests: 9 contract, 37 agent (`npm test -w contracts && npm test -w agent`).
+Tests: 16 contract, 71 agent (`npm test -w contracts && npm test -w agent`).
 
 ## Run it
 
@@ -110,12 +113,18 @@ Needs Node 22.13+.
 
 ```bash
 npm install
-cp .env.example .env            # TEXTILE_API_KEY, TELEGRAM_BOT_TOKEN, FACTORY_ADDRESS (never commit .env)
+cp .env.example .env            # TEXTILE_API_KEY, TELEGRAM_BOT_TOKEN, PUBLIC_URL (never commit .env)
 npm run build -w web
 npm start -w agent              # API + web on :8787, Telegram bot polling
 ```
 
-Open `/owner.html`, create the store wallet with a passkey, add USD₮, set limits, switch the agent on, add staff and send them their invite link. Hosting: see `deploy/README.md`.
+Open `/owner.html`, create the team wallet with a passkey, add USD₮ and a little CELO, set limits, switch the agent on, add members with their payout currency and send them their link. Hosting: see `deploy/README.md`.
+
+## Roadmap
+
+- Cash-out to a local bank account as Textile's ramps reach Celo.
+- More payout currencies as Textile FX adds corridors; the float stays in dollars.
+- Bills paid straight to the biller over x402 (airtime, prepaid electricity): built and tested, switched off until the provider is back (`BILLS=on`).
 
 ## Licence
 
