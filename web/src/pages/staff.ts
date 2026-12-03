@@ -93,7 +93,7 @@ function askCard() {
   return `<section class="imp-card imp-st-ask" aria-labelledby="ask-h">
     <h2 id="ask-h">${team ? "Ask for money" : "Ask for petty cash"}</h2>
     <form id="askForm" class="imp-st-form">
-      <label class="imp-field"><span>Amount${team ? ` in ${esc(token)}` : ""} and what it's for</span>
+      <label class="imp-field"><span>Amount${team ? ` in ${esc(cur === "USDT" ? "dollars (USD₮)" : `${CURRENCIES[cur]?.prefix ?? ""} (${token})`)}` : ""} and what it's for</span>
         <input class="imp-input imp-input--big" id="text" name="text" autocomplete="off" inputmode="text" placeholder="${esc(ex[0])}" required maxlength="200"></label>
       ${team && cur !== "USDT" ? `<p class="imp-small imp-muted" id="conv" aria-live="polite" style="margin:.35rem 0 0">Getting today's rate…</p>` : ""}
       <div class="imp-chips" aria-label="Examples">${ex.map((e) => `<button type="button" class="imp-chip" data-ex="${esc(e)}">${esc(e)}</button>`).join("")}</div>
@@ -223,7 +223,7 @@ async function render(): Promise<void> {
       const conv = document.querySelector<HTMLElement>("#conv");
       const can = document.querySelector<HTMLElement>("#canLocal");
       if (!rate) {
-        if (conv) conv.textContent = "Ask in " + token + "; your limit is checked in dollars when you ask.";
+        if (conv) conv.textContent = `Type the amount in ${CURRENCIES[cur]?.prefix ?? ""} (${token}). Your limit is in dollars and is checked when you ask.`;
         return;
       }
       const round = (n: number) => (n >= 100 ? Math.floor(n) : Math.floor(n * 100) / 100);
