@@ -116,3 +116,12 @@ test("members see an indicative rate for their currency", async () => {
   assert.equal(r.currency, "wBRL");
   assert.ok(Math.abs(r.perUsd - 100 / 18.4) < 1e-9);
 });
+
+test("retire by transaction hash refuses junk before touching the chain", async () => {
+  const a = app();
+  const biz = (await (await a.request("/api/businesses", json({ name: "Hash Team", wallet: WALLET }))).json()) as any;
+  const st = (await (await a.request("/api/me/staff", json({ name: "Ana", wallet: "0x00000000000000000000000000000000000000a1", perRequest: 20, daily: 50 }, biz.ownerToken))).json()) as any;
+  const invite = st.webLink.split("#")[1];
+  const bad = await a.request(`/api/staff/${invite}/retire-tx`, json({ hash: "0x123" }));
+  assert.equal(bad.status, 400);
+});

@@ -2,7 +2,7 @@ import { Hono, type Context } from "hono";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { getAddress, isAddress, type Address } from "viem";
-import { ask, indicativeRate, submitReceipt, decide, decideReceipt, getRequest, type Deps, type Outcome } from "./engine.js";
+import { ask, indicativeRate, retireWithTx, submitReceipt, decide, decideReceipt, getRequest, type Deps, type Outcome } from "./engine.js";
 import { keccak256 } from "viem";
 import { buildBook, bookCsv, bookHtml } from "./report.js";
 import { token, now, type Business, type Staff } from "./db.js";
@@ -289,6 +289,16 @@ export function makeApi(d: ApiDeps): Hono {
     if (file.size > 8_000_000) return c.json({ error: "photo too large" }, 413);
     const { bytes, p } = await savePhoto(s, file);
     const out = await submitReceipt(d.engine, s.id, bytes, p, amount > 0 ? amount : null);
+    return c.json({ ok: out.ok, message: out.message, status: out.request?.status, tx: out.request?.retire_tx });
+  });
+
+  // Prove a spend with the vendor payment itself: the member paid onchain and pastes that transaction's hash.
+  app.post("/api/staff/:invite/retire-tx", async (c) => {
+    const s = staffByInvite(c.req.param("invite"));
+    if (!s) return c.json({ error: "unknown invite" }, 404);
+    const { hash } = await c.req.json<{ hash?: string }>().catch(() => ({ hash: "" }));
+    if (!/^0x[0-9a-fA-F]{64}$/.test(String(hash ?? ""))) return c.json({ error: "That doesn't look like a transaction hash (0x and 64 characters)." }, 400);
+    const out = await retireWithTx(d.engine, s.id, hash as `0x${string}`);
     return c.json({ ok: out.ok, message: out.message, status: out.request?.status, tx: out.request?.retire_tx });
   });
 
