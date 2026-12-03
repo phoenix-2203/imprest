@@ -224,15 +224,22 @@ async function fundAndActivateView(me: any) {
       await exec([{ to: payToken, data: encodeFunctionData({ abi: erc20, functionName: "approve", args: [p, 2n ** 255n] }) }]);
     }
     const a = await unlock();
-    const session = await client.grantSession({
+    const grant = (key: { address: Address; publicKey: `0x${string}` }) => client.grantSession({
       wallet: a.wallet,
       signer: a.signer,
-      sessionSigner: agentSigner(me.sessionKey),
+      sessionSigner: agentSigner(key),
       permissions: agentPermissions(p, usdtCap, v2),
       expiry: Math.floor(Date.now() / 1000) + keyDays * 86400,
       feeToken: TOKENS.USDT,
       x402Tokens: [TOKENS.USDT], // bills: lets the agent's key sign USD₮ payments to billers, inside the same daily cap
     });
+    // A key revoked earlier can't be registered again: get the agent a fresh one and grant that instead.
+    const reused = (x: unknown) => /already registered/i.test(x instanceof Error ? x.message : JSON.stringify(x ?? ""));
+    let session: any = await grant(me.sessionKey).catch((e) => (reused(e) ? null : Promise.reject(e)));
+    if (!session || (session.status !== "granted" && reused(session))) {
+      const fresh = await api("/api/me/new-key", { method: "POST", token: store.token });
+      session = await grant(fresh.sessionKey);
+    }
     if (session.status !== "granted") throw new Error("Granting the agent's key failed. Try again.");
     const ids = (session as any).agentIdentities as { agentId?: string }[] | undefined;
     const agentId = ids?.find((x) => x?.agentId)?.agentId ?? null;
