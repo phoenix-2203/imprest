@@ -63,13 +63,3 @@ export async function runAsAgent(session: Session, calls: Call[]): Promise<Hex> 
   }
   return result.transactionHash;
 }
-
-/**
- * Pays an x402 bill from the float with the agent's session key. AbaPay's 402 offers USD₮ on Celo over
- * EIP-3009; Celo's USD₮ checks smart-wallet signatures (ERC-1271), so the store pays from the float it already holds.
- * The SDK refuses before signing if the session's USD₮ cap or its signature-checker approval would stop it.
- */
-export async function payX402(session: Session, url: string): Promise<{ status: number; body: any }> {
-  const res = await altana.fetchWithX402({ session, url, preferRail: "eip3009" });
-  return { status: res.status, body: await res.json().catch(() => ({})) };
-}
