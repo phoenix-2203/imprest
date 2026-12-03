@@ -1,5 +1,6 @@
-import { CELO, NATIVE_TOKEN, agentPageUrl, approvedSignatureCheckers, createClient, deserializeSession, erc8004AgentCount, keyHashForSessionOrKey, serializeSession, type Signer } from "@altananetwork/sdk";
+import { CELO, NATIVE_TOKEN, signerFromPasskey, agentPageUrl, approvedSignatureCheckers, createClient, deserializeSession, erc8004AgentCount, keyHashForSessionOrKey, serializeSession, type Signer } from "@altananetwork/sdk";
 import { encodeFunctionData, getAddress, type Address } from "viem";
+import { Bytes, Hash, Hex, P256, PublicKey, WebAuthnP256 } from "ox";
 import { $, api, ATTRIBUTION, erc20, esc, factoryAbi, fromUnits, header, naira, policyAbi, pub, short, TEXTILE_REACTOR, TOKENS, txLink, units } from "./shared";
 
 header("/owner.html");
@@ -37,12 +38,63 @@ const agentSigner = (k: { address: Address; publicKey: `0x${string}` }): Signer 
   },
 });
 
+/**
+ * The passkey's public half (credential id + P-256 public key, no secret) is kept on this device so the
+ * owner can act before the wallet's first transaction, when Altana can't look the key up on chain yet.
+ */
+const CRED_KEY = "imprest.passkey";
+type Cred = { kind: "webauthn"; id: string; publicKey: `0x${string}`; rpId?: string };
+const savedCred = (): Cred | null => {
+  try {
+    const c = JSON.parse(localStorage.getItem(CRED_KEY) ?? "null");
+    return c && c.wallet && store.wallet && getAddress(c.wallet) === getAddress(store.wallet) ? c.cred : null;
+  } catch {
+    return null;
+  }
+};
+const saveCred = (wallet: string, cred: Cred) => localStorage.setItem(CRED_KEY, JSON.stringify({ wallet, cred }));
+
+/**
+ * Finds a passkey's public key from two signatures (ECDSA public-key recovery): each signature gives two
+ * candidate keys and only the real one appears in both. Two passkey prompts, nothing secret leaves the device.
+ */
+async function recoverCredential(): Promise<Cred> {
+  const sets: string[][] = [];
+  let id = "";
+  for (let i = 0; i < 2; i++) {
+    const r = await WebAuthnP256.sign({ challenge: Hex.random(32) });
+    if (id && r.id !== id) throw new Error("Pick the same passkey both times.");
+    id = r.id;
+    const digest = Hash.sha256(Bytes.concat(Bytes.fromHex(r.metadata.authenticatorData), Hash.sha256(Bytes.fromString(r.metadata.clientDataJSON))));
+    sets.push(([0, 1] as const).map((y) => PublicKey.toHex(P256.recoverPublicKey({ payload: digest, signature: { ...r.signature, yParity: y } }), { includePrefix: false })));
+  }
+  const key = sets[0].find((k) => sets[1].includes(k));
+  if (!key) throw new Error("Couldn't work out that passkey's key. Try again.");
+  return { kind: "webauthn", id, publicKey: key as `0x${string}`, rpId: location.hostname };
+}
+
 async function unlock() {
   if (admin) return admin;
-  const r = await client.recoverFromPasskey();
-  if (store.wallet && getAddress(r.address) !== getAddress(store.wallet)) throw new Error("That passkey belongs to a different wallet");
-  admin = { wallet: { address: r.address }, signer: r.signer };
-  return admin;
+  const cred = savedCred();
+  if (cred && store.wallet) {
+    admin = { wallet: { address: store.wallet as Address }, signer: signerFromPasskey(cred) };
+    return admin;
+  }
+  try {
+    const r = await client.recoverFromPasskey();
+    if (store.wallet && getAddress(r.address) !== getAddress(store.wallet)) throw new Error("That passkey belongs to a different wallet");
+    admin = { wallet: { address: r.address }, signer: r.signer };
+    return admin;
+  } catch (e: any) {
+    // A new wallet has no key on chain until its first transaction. Rebuild the signer from the passkey itself.
+    if (!store.wallet || !/no keys registered|never executed/i.test(String(e?.message))) throw e;
+    const status = document.querySelector<HTMLElement>("#out");
+    if (status) status.textContent = "Confirm with your passkey twice more so this device can use it again.";
+    const c = await recoverCredential();
+    saveCred(store.wallet, c);
+    admin = { wallet: { address: store.wallet as Address }, signer: signerFromPasskey(c) };
+    return admin;
+  }
 }
 
 async function exec(calls: { to: Address; data: `0x${string}`; value?: bigint }[], feeToken: Address = TOKENS.USDT) {
@@ -90,6 +142,7 @@ function setupView() {
     if (!name) throw new Error("Enter your business name");
     const w = await client.createPasskeyWallet({ name: `Imprest · ${name}` });
     admin = { wallet: { address: w.address }, signer: w.signer };
+    if (w.signer.credential.kind === "webauthn") saveCred(w.address, w.signer.credential as Cred);
     const biz = await api("/api/businesses", { method: "POST", body: JSON.stringify({ name, wallet: w.address }) });
     store.token = biz.ownerToken;
     store.wallet = w.address;
