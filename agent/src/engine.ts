@@ -6,6 +6,8 @@ import { conversionCalls, type Call, type FirmQuote } from "./textile.js";
 import { now, type Business, type PettyRequest, type Staff } from "./db.js";
 import { judge, referenceIn, fingerprint, type Reading } from "./receipt.js";
 import { describeBill, type Bill, type BillReceipt } from "./bills.js";
+import { currency, money, units } from "./currencies.js";
+import { teamAbi } from "./chain.js";
 
 /** What the engine needs from the outside world; swapped for fakes in tests. */
 export type Deps = {
@@ -21,7 +23,9 @@ export type Deps = {
   /** Reads a receipt photo (OCR + model). Without it, the staff member's typed amount is taken as is. */
   readReceipt?: (bytes: Uint8Array) => Promise<Reading & { text: string }>;
   /** cNGN transfers in a transaction, for retiring an advance with an onchain payment instead of a photo. */
-  readTransfers?: (hash: Hex) => Promise<{ transfers: { from: string; to: string; amount: number }[]; time: number; ok: boolean }>;
+  /** v2: a firm Textile quote with the team contract as taker, buying exactly `buyUnits` of `token` with USD₮. */
+  quoteFor?: (team: Address, token: Address, buyUnits: bigint) => Promise<FirmQuote>;
+  readTransfers?: (hash: Hex, token?: Address, decimals?: number) => Promise<{ transfers: { from: string; to: string; amount: number }[]; time: number; ok: boolean }>;
   /** Independent onchain confirmation (paid x402 RPC on buy). Runs after the reply; never blocks staff. */
   confirmTx?: (hash: Hex) => Promise<boolean>;
   /** Pays a bill from the float over x402 (AbaPay, USD₮ on Celo) and returns AbaPay's confirmation. */
@@ -68,23 +72,38 @@ export async function ask(d: Deps, staffId: number, text: string, category?: Cat
     dailyLeft: fromUnits(raw.dailyLeft),
     floatLeft: fromUnits(raw.floatLeft),
   };
-  const verdict = check(parsed.amount, limits, b.approval_over);
+  // v2 teams: the member is paid in their own currency; every limit is in USD₮, so price it first.
+  const v2 = b.version === 2;
+  const cur = v2 ? (s.currency ?? "USDT") : "cNGN";
+  let costUsd = parsed.amount;
+  if (v2 && cur !== "USDT") {
+    if (!d.quoteFor) return { ok: false, message: "Currency conversion isn't available right now. Try again shortly." };
+    try {
+      costUsd = fromUnits((await d.quoteFor(b.policy as Address, currency(cur).address, units(cur, parsed.amount))).takerPays);
+    } catch (e: any) {
+      console.error(`[ask] quote failed:`, String(e?.message ?? e).slice(0, 300));
+      return { ok: false, message: /minimum/i.test(String(e?.message)) ? "That's below the smallest amount the exchange will convert (about $1). Ask for a little more." : "I couldn't get an exchange price just now. Try again in a minute." };
+    }
+  }
+  const verdict = v2 ? check(costUsd, limits, b.approval_over, (n) => money("USDT", n)) : check(parsed.amount, limits, b.approval_over);
   if (!verdict.ok) return { ok: false, message: verdict.reason };
 
   const created = now();
   const status = verdict.needsOwner ? "pending_approval" : "approved";
   const info = d.db
     .prepare(
-      "INSERT INTO requests (business_id, staff_id, amount, purpose, category, status, onchain_id, memo, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, '', ?)",
+      "INSERT INTO requests (business_id, staff_id, amount, purpose, category, status, onchain_id, memo, created_at, currency, usd_cost) VALUES (?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?)",
     )
-    .run(b.id, s.id, parsed.amount, parsed.purpose, parsed.category, status, tempId(), created);
+    .run(b.id, s.id, parsed.amount, parsed.purpose, parsed.category, status, tempId(), created, v2 ? cur : null, v2 ? costUsd : null);
   const id = Number(info.lastInsertRowid);
   d.db
     .prepare("UPDATE requests SET onchain_id = ?, memo = ? WHERE id = ?")
     .run(onchainId(b.wallet, id, created), memoHash(s.wallet, parsed.amount, parsed.purpose, parsed.category), id);
 
   if (verdict.needsOwner) {
-    return { ok: true, message: `₦${fmt(parsed.amount)} for ${parsed.purpose} is above ₦${fmt(b.approval_over)}, so I've asked the owner.`, request: getRequest(d, id) };
+    const what = v2 ? `${money(cur, parsed.amount)} (≈ ${money("USDT", costUsd)})` : `₦${fmt(parsed.amount)}`;
+    const over = v2 ? money("USDT", b.approval_over) : `₦${fmt(b.approval_over)}`;
+    return { ok: true, message: `${what} for ${parsed.purpose} is above ${over}, so I've asked the owner.`, request: getRequest(d, id) };
   }
   return pay(d, id);
 }
@@ -114,6 +133,7 @@ export function plainReason(raw: string): string {
 export async function pay(d: Deps, requestId: number): Promise<Outcome> {
   const r = getRequest(d, requestId)!;
   const b = getBusiness(d, r.business_id);
+  if (b.version === 2) return payTeam(d, requestId);
   const s = getStaff(d, r.staff_id);
   const amount = toUnits(r.amount);
   try {
@@ -232,6 +252,54 @@ export async function payBill(d: Deps, requestId: number): Promise<Outcome> {
   }
 }
 
+/**
+ * v2: pays a team member in their own currency through the team contract. For anything but USD₮
+ * the contract runs the Textile swap itself (fresh quote, the team contract as taker) and counts the
+ * USD₮ really spent against every limit.
+ */
+export async function payTeam(d: Deps, requestId: number): Promise<Outcome> {
+  const r = getRequest(d, requestId)!;
+  const b = getBusiness(d, r.business_id);
+  const s = getStaff(d, r.staff_id);
+  const cur = r.currency ?? "USDT";
+  const c = currency(cur);
+  const amount = units(cur, r.amount);
+  try {
+    let q: FirmQuote | null = null;
+    let maxUsd = amount;
+    let swap: Hex = "0x";
+    if (cur !== "USDT") {
+      q = await d.quoteFor!(b.policy as Address, c.address, amount);
+      if (Date.now() >= q.expiresAt) throw new Error("Quote expired before we could use it");
+      maxUsd = q.takerPays;
+      swap = q.swap.data;
+    }
+    const data = encodeFunctionData({ abi: teamAbi, functionName: "advance", args: [r.onchain_id as Hex, s.wallet as Address, c.address, amount, maxUsd, swap, r.memo as Hex] });
+    const tx = await d.run(b, [{ to: b.policy as Address, data, value: 0n }]);
+    if (q) await d.reportSwap(q, tx);
+    d.db.prepare("UPDATE requests SET status = 'paid', pay_tx = ?, paid_at = ?, usd_cost = ? WHERE id = ?").run(tx, now(), fromUnits(maxUsd), requestId);
+    logTx(d, tx, b.id, "disburse", `${money(cur, r.amount)} ${r.category}: ${r.purpose}`, s.wallet);
+    return {
+      ok: true,
+      message: `Sent ${money(cur, r.amount)} ${c.name} for ${r.purpose}. When you've paid for it, send me that payment's transaction hash (or a photo of the receipt).`,
+      request: getRequest(d, requestId),
+    };
+  } catch (e: any) {
+    const raw = String(e?.message ?? e);
+    console.error(`[pay v2] request #${requestId} failed:`, raw.slice(0, 600));
+    const short = raw.match(/"required":"(\d+)","available":"(\d+)"/);
+    const note = /OverRequestCap|OverMemberDailyCap|OverTeamDailyCap/.test(raw)
+      ? "The price moved and this now goes over a limit you set. Ask again for a little less, or raise the limit."
+      : short || /transfer amount exceeds balance|TransferFailed/i.test(raw)
+        ? `The float is low. Top up USD₮ on Celo to ${b.wallet}`
+        : /ShortSwap|SwapFailed/.test(raw)
+          ? "The exchange didn't deliver the quoted amount, so nothing was paid. Try again."
+          : plainReason(raw);
+    d.db.prepare("UPDATE requests SET status = 'failed', note = ? WHERE id = ?").run(note, requestId);
+    return { ok: false, message: /float is low/.test(note) ? "The team float is low right now. I've told the owner; try again soon." : "I couldn't send it just now. The owner has been told.", request: getRequest(d, requestId) };
+  }
+}
+
 /** Closes the staff member's open advance against a receipt. `spent` is what the receipt shows. */
 const openAdvance = (d: Deps, staffId: number) =>
   d.db.prepare("SELECT * FROM requests WHERE staff_id = ? AND status IN ('paid','review') ORDER BY paid_at ASC LIMIT 1").get(staffId) as
@@ -286,7 +354,9 @@ export async function retire(d: Deps, staffId: number, receipt: Uint8Array, spen
   if (spent > r.amount) return { ok: false, message: `The receipt shows more than the ₦${fmt(r.amount)} advance. Send the right amount.` };
   const b = getBusiness(d, r.business_id);
   const receiptHash = keccak256(concat([keccak256(receipt), toHex(`:${spent}`)]));
-  const data = encodeFunctionData({ abi: policyAbi, functionName: "retire", args: [r.onchain_id as Hex, toUnits(spent), receiptHash] });
+  // Same retire(bytes32,uint128,bytes32) on v1 and v2; v2 counts in the advance's own currency.
+  const spentUnits = b.version === 2 ? units(r.currency ?? "USDT", spent) : toUnits(spent);
+  const data = encodeFunctionData({ abi: policyAbi, functionName: "retire", args: [r.onchain_id as Hex, spentUnits, receiptHash] });
   const tx = await d.run(b, [{ to: b.policy as Address, data, value: 0n }]);
   d.db
     .prepare("UPDATE requests SET status = 'retired', receipt_path = ?, receipt_amount = ?, receipt_hash = ?, retire_tx = ?, retired_at = ? WHERE id = ?")
@@ -312,7 +382,8 @@ export async function retireWithTx(d: Deps, staffId: number, hash: Hex): Promise
   if (d.db.prepare("SELECT id FROM requests WHERE receipt_ref = ?").get(ref)) return { ok: false, message: "That transaction has already been used to retire an advance." };
   const s = getStaff(d, staffId);
   const b = getBusiness(d, r.business_id);
-  const { transfers, time, ok } = await d.readTransfers(hash);
+  const cur = currency(b.version === 2 ? (r.currency ?? "USDT") : "cNGN");
+  const { transfers, time, ok } = await d.readTransfers(hash, cur.address, cur.decimals);
   if (!ok) return { ok: false, message: "That transaction failed onchain." };
   const mine = transfers.filter(
     (t) => t.from.toLowerCase() === s.wallet.toLowerCase() && ![b.wallet, b.policy ?? ""].map((x) => x.toLowerCase()).includes(t.to.toLowerCase()),

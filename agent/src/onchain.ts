@@ -8,15 +8,16 @@ const transferAbi = parseAbi(["event Transfer(address indexed from, address inde
 export type Transfer = { from: Address; to: Address; amount: number; logIndex: number };
 
 /** cNGN transfers inside one transaction, with the block time. */
-export async function cngnTransfersIn(hash: Hex): Promise<{ transfers: Transfer[]; time: number; ok: boolean }> {
+/** Transfers of one token in a transaction (cNGN by default), amounts in whole units. */
+export async function cngnTransfersIn(hash: Hex, token: Address = TOKENS.cNGN, decimals = 6): Promise<{ transfers: Transfer[]; time: number; ok: boolean }> {
   const receipt = await publicClient.getTransactionReceipt({ hash });
   const block = await publicClient.getBlock({ blockNumber: receipt.blockNumber });
   const transfers: Transfer[] = [];
   for (const log of receipt.logs) {
-    if (log.address.toLowerCase() !== TOKENS.cNGN.toLowerCase()) continue;
+    if (log.address.toLowerCase() !== token.toLowerCase()) continue;
     try {
       const ev = decodeEventLog({ abi: transferAbi, data: log.data, topics: log.topics });
-      transfers.push({ from: ev.args.from, to: ev.args.to, amount: fromUnits(ev.args.value), logIndex: log.logIndex });
+      transfers.push({ from: ev.args.from, to: ev.args.to, amount: Number(ev.args.value) / 10 ** decimals, logIndex: log.logIndex });
     } catch {}
   }
   return { transfers, time: Number(block.timestamp), ok: receipt.status === "success" };

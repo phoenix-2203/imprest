@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { decodeFunctionData, type Hex } from "viem";
 import { openDb, now } from "../src/db.js";
 import { ask, askBill, decide, retire, submitReceipt, decideReceipt, plainReason, retireWithTx, type Deps } from "../src/engine.js";
-import { policyAbi, TEXTILE_REACTOR } from "../src/chain.js";
+import { policyAbi, teamAbi, TEXTILE_REACTOR } from "../src/chain.js";
 import type { Call } from "../src/textile.js";
 
 const N = (n: number) => BigInt(n) * 1_000_000n;
@@ -216,4 +216,42 @@ test("two bills in a row don't collide on the request id (and old blank ids are 
   assert.equal(a.ok && b.ok, true);
   const cash = await ask(deps, 1, "500 transport");
   assert.equal(cash.ok, true);
+});
+
+test("v2 team: member is paid in their own currency through the team contract, limits priced in USD₮", async () => {
+  const { deps, batches } = world();
+  deps.db.prepare("UPDATE businesses SET version = 2, approval_over = 50").run();
+  deps.db.prepare("UPDATE staff SET currency = 'cNGN'").run();
+  // limits in USD₮ for v2: $20 a request, $30 a day
+  deps.readLimits = async () => ({ active: true, openAdvances: 0, maxOpen: 1, perRequestUnits: N(20), dailyLeft: N(30), floatLeft: N(100) });
+  const asked: bigint[] = [];
+  deps.quoteFor = async (_team, _token, buy) => (asked.push(buy), { rfqId: "r", claimToken: "c", takerPays: N(6), buyAmount: buy, rateRay: 0n, expiresAt: Date.now() + 30000, reactor: TEXTILE_REACTOR, swap: { to: TEXTILE_REACTOR, data: "0xabcd", value: 0n } });
+  const out = await ask(deps, 1, "8000 venue deposit");
+  assert.equal(out.request?.status, "paid");
+  assert.equal(asked[0], 8_000_000_000n); // ₦8,000 in cNGN base units
+  const call = decodeFunctionData({ abi: teamAbi, data: batches[0][0].data });
+  assert.equal(call.functionName, "advance");
+  assert.equal((call.args as any)[3], 8_000_000_000n); // amount
+  assert.equal((call.args as any)[4], N(6)); // maxUsd = the quote's price
+  assert.match(out.message, /Sent ₦8,000 cNGN/);
+  assert.equal(out.request?.usd_cost, 6);
+  // $25 worth is over the $20 per-request limit, said in dollars
+  deps.quoteFor = async (_t, _k, buy) => ({ rfqId: "r", claimToken: "c", takerPays: N(25), buyAmount: buy, rateRay: 0n, expiresAt: Date.now() + 30000, reactor: TEXTILE_REACTOR, swap: { to: TEXTILE_REACTOR, data: "0xabcd", value: 0n } });
+  deps.readLimits = async () => ({ active: true, openAdvances: 0, maxOpen: 2, perRequestUnits: N(20), dailyLeft: N(30), floatLeft: N(100) });
+  const over = await ask(deps, 1, "35000 hotel");
+  assert.equal(over.ok, false);
+  assert.match(over.message, /\$20 per request/);
+});
+
+test("v2 team: a USD₮ member is paid straight from the float, no quote", async () => {
+  const { deps, batches } = world();
+  deps.db.prepare("UPDATE businesses SET version = 2").run();
+  deps.db.prepare("UPDATE staff SET currency = 'USDT'").run();
+  deps.readLimits = async () => ({ active: true, openAdvances: 0, maxOpen: 1, perRequestUnits: N(50), dailyLeft: N(50), floatLeft: N(100) });
+  deps.quoteFor = async () => { throw new Error("should not quote"); };
+  const out = await ask(deps, 1, "12 domain renewal");
+  assert.equal(out.request?.status, "paid");
+  const call = decodeFunctionData({ abi: teamAbi, data: batches[0][0].data });
+  assert.equal((call.args as any)[3], N(12));
+  assert.equal((call.args as any)[5], "0x");
 });

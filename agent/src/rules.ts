@@ -52,13 +52,13 @@ export type Verdict =
   | { ok: false; reason: string };
 
 /** Same checks the contract makes, run first so staff get a clear answer instead of a revert. */
-export function check(amount: number, limits: Limits, approvalOver: number): Verdict {
+export function check(amount: number, limits: Limits, approvalOver: number, money: (n: number) => string = (n) => `₦${fmt(n)}`): Verdict {
   if (!limits.active) return { ok: false, reason: "You're not on this business's petty cash list. Ask the owner to add you." };
   if (limits.openAdvances >= limits.maxOpen)
     return { ok: false, reason: "You still have an advance to retire. Send the receipt for it first, then ask again." };
-  if (amount > limits.perRequest) return { ok: false, reason: `That's over your limit of ₦${fmt(limits.perRequest)} per request.` };
-  if (amount > limits.dailyLeft) return { ok: false, reason: `You have ₦${fmt(limits.dailyLeft)} left for today.` };
-  if (amount > limits.floatLeft) return { ok: false, reason: `The petty cash float has ₦${fmt(limits.floatLeft)} left for today.` };
+  if (amount > limits.perRequest) return { ok: false, reason: `That's over your limit of ${money(limits.perRequest)} per request.` };
+  if (amount > limits.dailyLeft) return { ok: false, reason: `You have ${money(limits.dailyLeft)} left for today.` };
+  if (amount > limits.floatLeft) return { ok: false, reason: `The float has ${money(limits.floatLeft)} left for today.` };
   return { ok: true, needsOwner: amount > approvalOver };
 }
 
