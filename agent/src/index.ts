@@ -19,6 +19,7 @@ const app = makeApi({
   botUsername: me.username ?? "",
   dataDir: config.dataDir,
   sessionKey: (wallet) => sessionPublicKey(wallet),
+  hooks: bot.hooks,
   policyOf: (wallet: Address) => publicClient.readContract({ address: config.factory(), abi: factoryAbi, functionName: "policyOf", args: [wallet] }),
 });
 app.get("/config.json", (c) => c.json({ factory: config.factory(), bot: me.username }));

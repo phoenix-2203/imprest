@@ -2,7 +2,8 @@ import { Hono, type Context } from "hono";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { getAddress, isAddress, type Address } from "viem";
-import { ask, submitReceipt, type Deps } from "./engine.js";
+import { ask, submitReceipt, decide, decideReceipt, getRequest, type Deps, type Outcome } from "./engine.js";
+import { keccak256 } from "viem";
 import { buildBook, bookCsv, bookHtml } from "./report.js";
 import { token, now, type Business, type Staff } from "./db.js";
 import { fromUnits } from "./chain.js";
@@ -18,6 +19,8 @@ export type ApiDeps = {
   sessionKey(wallet: Address): { address: Address; publicKey: string };
   /** Reads factory.policyOf(wallet) on chain. */
   policyOf(wallet: Address): Promise<Address>;
+  /** The bot's owner decisions (they also message the staff member). Falls back to the bare engine. */
+  hooks?: { decide(id: number, approve: boolean): Promise<Outcome>; receipt(id: number, accept: boolean): Promise<Outcome> };
 };
 
 const MONTH = /^\d{4}-\d{2}$/;
@@ -76,11 +79,38 @@ export function makeApi(d: ApiDeps): Hono {
     return c.body(b.session_json, 200, { "content-type": "application/json" });
   });
 
-  app.post("/api/me/revoked", (c) => {
+  /** The owner's browser revoked the agent's key; the revoke transaction goes on the public ledger. */
+  app.post("/api/me/revoked", async (c) => {
     const b = owner(c);
     if (!b) return c.json({ error: "unknown owner" }, 401);
+    const { hash } = await c.req.json<{ hash?: string }>().catch(() => ({ hash: undefined }));
     db.prepare("UPDATE businesses SET session_json = NULL WHERE id = ?").run(b.id);
+    if (hash && /^0x[0-9a-fA-F]{64}$/.test(hash)) {
+      db.prepare("INSERT OR IGNORE INTO txlog (hash, business_id, kind, detail, counterparty, team, created_at) VALUES (?, ?, 'revoke', 'agent key revoked by the owner', NULL, ?, ?)").run(
+        hash,
+        b.id,
+        d.engine.isTeam?.(b.wallet) ? 1 : 0,
+        now(),
+      );
+    }
     return c.json({ ok: true });
+  });
+
+  /** The owner approves or declines a request, or accepts or rejects a doubtful receipt, from the dashboard. */
+  app.post("/api/me/requests/:id/:what", async (c) => {
+    const b = owner(c);
+    if (!b) return c.json({ error: "unknown owner" }, 401);
+    const id = Number(c.req.param("id"));
+    const r = getRequest(d.engine, id);
+    if (!r || r.business_id !== b.id) return c.json({ error: "no such request" }, 404);
+    const { yes } = await c.req.json<{ yes?: boolean }>();
+    const what = c.req.param("what");
+    if (what !== "decision" && what !== "receipt") return c.json({ error: "unknown action" }, 404);
+    const out =
+      what === "decision"
+        ? await (d.hooks?.decide ?? ((i, y) => decide(d.engine, i, y)))(id, !!yes)
+        : await (d.hooks?.receipt ?? ((i, y) => decideReceipt(d.engine, i, y)))(id, !!yes);
+    return c.json({ ok: out.ok, message: out.message, status: out.request?.status });
   });
 
   app.patch("/api/me", async (c) => {
@@ -99,7 +129,7 @@ export function makeApi(d: ApiDeps): Hono {
       .prepare("SELECT r.*, s.name AS staff_name FROM requests r JOIN staff s ON s.id = r.staff_id WHERE r.business_id = ? ORDER BY r.created_at DESC LIMIT 50")
       .all(b.id);
     return c.json({
-      business: { id: b.id, name: b.name, wallet: b.wallet, policy: b.policy, approvalOver: b.approval_over, live: !!b.session_json, agentId: b.agent_id ?? null, ownerLink: tg(`o_${b.owner_token}`) },
+      business: { id: b.id, name: b.name, wallet: b.wallet, policy: b.policy, approvalOver: b.approval_over, live: !!b.session_json, keyExpiry: b.session_json ? Number(JSON.parse(b.session_json).expiry) || null : null, agentId: b.agent_id ?? null, ownerLink: tg(`o_${b.owner_token}`) },
       sessionKey: d.sessionKey(b.wallet as Address),
       staff: staff.map((s) => ({ ...s, changeOwed: changeOwed(db, s.id), inviteLink: tg(`s_${s.invite_token}`), webLink: `/staff.html#${s.invite_token}`, invite_token: undefined })),
       requests,
@@ -171,21 +201,54 @@ export function makeApi(d: ApiDeps): Hono {
     return c.json({ ok: amount > 0, amount, stillOwed: changeOwed(db, s.id) });
   });
 
-  app.post("/api/staff/:invite/receipt", async (c) => {
-    const s = staffByInvite(c.req.param("invite"));
-    if (!s) return c.json({ error: "unknown invite" }, 404);
-    const form = await c.req.formData();
-    const file = form.get("photo");
-    const amount = Number(form.get("amount"));
-    if (!(file instanceof File)) return c.json({ error: "a photo of the receipt is required" }, 400);
-    if (file.size > 8_000_000) return c.json({ error: "photo too large" }, 413);
+  /**
+   * Receipts in two steps: read the photo and show the staff member what was read, then they confirm
+   * (or correct) the amount and it's judged. A one-step upload with the photo still works.
+   */
+  const pendingReceipts = new Map<string, { staffId: number; bytes: Uint8Array; path: string; reading: any; at: number }>();
+  const savePhoto = async (s: Staff, file: File) => {
     const bytes = new Uint8Array(await file.arrayBuffer());
     const dir = path.join(d.dataDir, "receipts");
     mkdirSync(dir, { recursive: true });
     const p = path.join(dir, `web-${s.id}-${Date.now()}.jpg`);
     writeFileSync(p, bytes);
+    return { bytes, p };
+  };
+
+  app.post("/api/staff/:invite/receipt/read", async (c) => {
+    const s = staffByInvite(c.req.param("invite"));
+    if (!s) return c.json({ error: "unknown invite" }, 404);
+    const file = (await c.req.formData()).get("photo");
+    if (!(file instanceof File)) return c.json({ error: "a photo of the receipt is required" }, 400);
+    if (file.size > 8_000_000) return c.json({ error: "photo too large" }, 413);
+    const { bytes, p } = await savePhoto(s, file);
+    const reading = d.engine.readReceipt ? await d.engine.readReceipt(bytes).catch(() => null) : null;
+    const token = keccak256(bytes).slice(2, 26);
+    for (const [k, v] of pendingReceipts) if (Date.now() - v.at > 15 * 60_000) pendingReceipts.delete(k);
+    pendingReceipts.set(token, { staffId: s.id, bytes, path: p, reading, at: Date.now() });
+    return c.json({ token, amount: reading?.amount ?? null, date: reading?.date ?? null, payee: reading?.payee ?? null });
+  });
+
+  app.post("/api/staff/:invite/receipt", async (c) => {
+    const s = staffByInvite(c.req.param("invite"));
+    if (!s) return c.json({ error: "unknown invite" }, 404);
+    const form = await c.req.formData();
+    const amount = Number(form.get("amount"));
+    const token = String(form.get("token") ?? "");
+    const held = token ? pendingReceipts.get(token) : undefined;
+    if (held && held.staffId === s.id) {
+      pendingReceipts.delete(token);
+      // Judge the reading we already made; the confirmed amount is what the staff member claims.
+      const engine = held.reading ? { ...d.engine, readReceipt: async () => held.reading } : d.engine;
+      const out = await submitReceipt(engine, s.id, held.bytes, held.path, amount > 0 ? amount : null);
+      return c.json({ ok: out.ok, message: out.message, status: out.request?.status, tx: out.request?.retire_tx });
+    }
+    const file = form.get("photo");
+    if (!(file instanceof File)) return c.json({ error: token ? "that receipt expired, send the photo again" : "a photo of the receipt is required" }, 400);
+    if (file.size > 8_000_000) return c.json({ error: "photo too large" }, 413);
+    const { bytes, p } = await savePhoto(s, file);
     const out = await submitReceipt(d.engine, s.id, bytes, p, amount > 0 ? amount : null);
-    return c.json({ ok: out.ok, message: out.message, tx: out.request?.retire_tx });
+    return c.json({ ok: out.ok, message: out.message, status: out.request?.status, tx: out.request?.retire_tx });
   });
 
   // ------------------------------------------------------------ "try to fiddle it" (no money moves)

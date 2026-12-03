@@ -55,3 +55,25 @@ test("bad input is refused", async () => {
   assert.equal((await a.request("/api/businesses", json({ name: "", wallet: "nope" }))).status, 400);
   assert.equal((await a.request("/report/x/2026-12")).status, 404);
 });
+
+test("owner decides from the web, only for their own store; revokes land on the ledger", async () => {
+  const db = openDb("/tmp", ":memory:");
+  const calls: [number, boolean][] = [];
+  const hooks = {
+    decide: async (id: number, yes: boolean) => (calls.push([id, yes]), { ok: true, message: yes ? "Paid." : "Declined." }),
+    receipt: async () => ({ ok: true, message: "Retired." }),
+  };
+  const a = makeApi({ engine: { db } as unknown as Deps, botUsername: "B", dataDir: "/tmp", sessionKey: () => KEY, policyOf: async () => POLICY, hooks });
+  const biz = (await (await a.request("/api/businesses", json({ name: "Ade", wallet: WALLET }))).json()) as any;
+  const other = (await (await a.request("/api/businesses", json({ name: "Other", wallet: "0x00000000000000000000000000000000000000b2" }))).json()) as any;
+  db.prepare("INSERT INTO staff (business_id, name, wallet, per_request, daily, invite_token) VALUES (1, 'T', '0x00000000000000000000000000000000000000a1', 1, 1, 'i')").run();
+  db.prepare("INSERT INTO requests (business_id, staff_id, amount, purpose, category, status, onchain_id, memo, created_at) VALUES (1, 1, 15000, 'repair', 'repairs', 'pending_approval', '', '', 1)").run();
+  const no = await a.request("/api/me/requests/1/decision", json({ yes: true }, other.ownerToken));
+  assert.equal(no.status, 404);
+  const yes = (await (await a.request("/api/me/requests/1/decision", json({ yes: true }, biz.ownerToken))).json()) as any;
+  assert.equal(yes.message, "Paid.");
+  assert.deepEqual(calls, [[1, true]]);
+  await a.request("/api/me/revoked", json({ hash: `0x${"ab".repeat(32)}` }, biz.ownerToken));
+  const proof = (await (await a.request("/api/proof")).json()) as any;
+  assert.equal(proof.transactions[0].kind, "revoke");
+});
