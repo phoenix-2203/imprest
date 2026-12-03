@@ -176,13 +176,49 @@ async function dashboardView(me: any) {
       : "Not registered yet: it registers itself on the first agent action.";
   const open = me.requests.filter((r: any) => r.status === "paid");
   const month = new Date().toISOString().slice(0, 7);
+  const since = Math.floor(Date.now() / 86_400_000) * 86_400;
+  const paidToday = me.requests.filter((r: any) => (r.paid_at ?? 0) >= since).reduce((n: number, r: any) => n + r.amount, 0);
+  const daysLeft = me.business.keyExpiry ? Math.floor((me.business.keyExpiry - Date.now() / 1000) / 86400) : null;
+  const needs = me.requests.filter((r: any) => r.status === "pending_approval" || r.status === "review");
+  const pct = floatCap > 0 ? Math.min(100, Math.round((paidToday / floatCap) * 100)) : 0;
   app.innerHTML = `
-  <h1>${esc(me.business.name)}</h1>
-  <div class=kpis>
-    <div>USD₮ float<b>${fromUnits(usdt).toFixed(2)}</b></div>
-    <div>cNGN ready<b>${naira(fromUnits(cngn))}</b></div>
-    <div>Open advances<b>${open.length}</b>${naira(open.reduce((s: number, r: any) => s + r.amount, 0))}</div>
-    <div>Agent<b style="color:${me.business.live ? "var(--accent)" : "var(--bad)"}">${me.business.live ? "On" : "Off"}</b></div>
+  <div class="imp-ow-head"><div><p class="imp-eyebrow" style="margin:0">Owner</p><h1>${esc(me.business.name)}</h1></div>
+    <span class="imp-stamp imp-stamp--${me.business.live ? "on" : "off"}">${me.business.live ? `Agent on${daysLeft != null ? ` · ${Math.max(0, daysLeft)} days left` : ""}` : "Agent off"}</span></div>
+  ${daysLeft != null && daysLeft <= 3 ? `<p class="imp-note imp-note--warn">The agent's key ${daysLeft <= 0 ? "has expired" : `expires in ${daysLeft} day${daysLeft === 1 ? "" : "s"}`}. Revoke it and switch the agent on again to keep payouts running.</p>` : ""}
+  <div class="imp-ow-top">
+    <div class="imp-floatcard imp-ow-float">
+      <small>Float</small>
+      <p class="imp-money imp-ow-float__sum">${fromUnits(usdt).toFixed(2)} USD₮</p>
+      <small>${naira(fromUnits(cngn))} cNGN ready to pay · ${(Number(celoBal) / 1e18).toFixed(2)} CELO for fees</small>
+      <div class="imp-ow-meter"><div style="width:${pct}%"></div></div>
+      <small>${naira(paidToday)} of ${naira(floatCap)} team cap paid out today</small>
+    </div>
+    <div class="imp-ow-kpis">
+      <div><small>Open advances</small><b>${open.length}</b><span>${naira(open.reduce((s: number, r: any) => s + r.amount, 0))} waiting for receipts</span></div>
+      <div><small>Needs you</small><b>${needs.length}</b><span>${needs.length ? "approvals and receipts below" : "nothing waiting"}</span></div>
+      <div><small>Staff</small><b>${me.staff.filter((s: any) => s.active).length}</b><span>on the petty cash list</span></div>
+    </div>
+  </div>
+  <div class="card imp-ow-needs">
+    <h2>Needs you</h2>
+    ${
+      needs.length
+        ? needs
+            .map(
+              (r: any) => `<div class="imp-ow-need">
+          <div><b>${esc(r.staff_name)} · ${naira(r.amount)}</b> <span class=muted>${esc(r.purpose)}</span><br>
+          <span class="muted" style="font-size:.875rem">${
+            r.status === "review"
+              ? `Receipt to check: ${esc(r.review_reason ?? "")}${r.receipt_amount != null ? ` They say ${naira(r.receipt_amount)}.` : ""} ${r.receipt_path ? `<a href="/receipt/${esc(store.token)}/${r.id}" target=_blank>See the photo</a>` : ""}`
+              : `Above your ${naira(me.business.approvalOver)} approval amount.`
+          }</span></div>
+          <div class="imp-ow-need__btns"><button data-yes="${r.id}" data-what="${r.status === "review" ? "receipt" : "decision"}">${r.status === "review" ? `Accept ${r.receipt_amount != null ? naira(r.receipt_amount) : ""}` : `Approve ${naira(r.amount)}`}</button>
+          <button class=ghost data-no="${r.id}" data-what="${r.status === "review" ? "receipt" : "decision"}">${r.status === "review" ? "Reject" : "Decline"}</button></div></div>`,
+            )
+            .join("")
+        : `<p class=muted style="margin:0">Nothing waiting. Big requests and doubtful receipts show up here and on your Telegram.</p>`
+    }
+    <div id=needOut class=msg aria-live=polite></div>
   </div>
   <div class=card>
     <h2>Store wallet</h2>
@@ -373,13 +409,32 @@ async function dashboardView(me: any) {
       box.innerHTML = "<b>✓ On.</b> Staff see 📱 Buy airtime and 💡 Pay for light in /menu.";
     });
   })();
+  document.querySelectorAll<HTMLButtonElement>("[data-yes],[data-no]").forEach((btn) => {
+    btn.onclick = async () => {
+      const id = btn.dataset.yes ?? btn.dataset.no;
+      const out = $("#needOut");
+      btn.disabled = true;
+      out.className = "msg";
+      out.textContent = "Working…";
+      try {
+        const r = await api(`/api/me/requests/${id}/${btn.dataset.what}`, { method: "POST", token: store.token, body: JSON.stringify({ yes: btn.dataset.yes != null }) });
+        out.className = r.ok ? "msg" : "msg bad";
+        out.textContent = r.message;
+        setTimeout(render, 1800);
+      } catch (e: any) {
+        out.className = "msg bad";
+        out.textContent = e.message;
+        btn.disabled = false;
+      }
+    };
+  });
   const rev = $<HTMLButtonElement>("#revoke");
   rev.onclick = busy(rev, $("#revOut"), async () => {
     const a = await unlock();
     const stored = await api("/api/me/session-json", { token: store.token });
     const session = deserializeSession(stored, agentSigner(me.sessionKey));
-    await client.revokeSession({ wallet: a.wallet, signer: a.signer, session });
-    await api("/api/me/revoked", { method: "POST", token: store.token });
+    const res = await client.revokeSession({ wallet: a.wallet, signer: a.signer, session });
+    await api("/api/me/revoked", { method: "POST", token: store.token, body: JSON.stringify({ hash: res.transactionHash ?? null }) });
     await render();
   });
 }
