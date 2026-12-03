@@ -16,10 +16,14 @@ export type ParsedRequest = { amount: number; purpose: string; category: Categor
 
 /**
  * Reads a request typed the way people actually type them:
- * "8000 diesel for gen", "₦8,000 for printer ink", "diesel 8k", "transport 2.5k".
+ * "8000 diesel for gen", "₦8,000 for printer ink", "R$120 design assets", "diesel 8k".
  */
 export function parseRequest(text: string): ParsedRequest | null {
-  const cleaned = text.replace(/[₦,]/g, "").replace(/\bnaira\b|\bngn\b/gi, "").trim();
+  // Currency signs and names in any of the payout currencies: "R$120", "$20", "Rp 50000", "8000 naira".
+  const cleaned = text
+    .replace(/(?:COL\$|AR\$|MX\$|R\$|US\$|\$|₦)|\bRp(?=\s?\d)|,/gi, "")
+    .replace(/\b(?:naira|ngn|cngn|usd|usdt|dollars?|reais|real|brl|wbrl|rupiah|idr|idrx|pesos?|mxn|wmxn|ars|wars|cop|wcop)\b/gi, "")
+    .trim();
   const m = cleaned.match(/(\d+(?:\.\d+)?)\s*(k)?\b/i);
   if (!m) return null;
   let amount = Number(m[1]);
@@ -53,7 +57,7 @@ export type Verdict =
 
 /** Same checks the contract makes, run first so staff get a clear answer instead of a revert. */
 export function check(amount: number, limits: Limits, approvalOver: number, money: (n: number) => string = (n) => `₦${fmt(n)}`): Verdict {
-  if (!limits.active) return { ok: false, reason: "You're not on this business's petty cash list. Ask the owner to add you." };
+  if (!limits.active) return { ok: false, reason: "You're not on this team's list. Ask the owner to add you." };
   if (limits.openAdvances >= limits.maxOpen)
     return { ok: false, reason: "You still have an advance to retire. Send the receipt for it first, then ask again." };
   if (amount > limits.perRequest) return { ok: false, reason: `That's over your limit of ${money(limits.perRequest)} per request.` };
