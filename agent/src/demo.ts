@@ -12,26 +12,27 @@ export type FiddleCase = "over" | "open" | "dup" | "stranger" | "fair";
 export type FiddleStep = { said: string; ok: boolean; status: string | null; reply: string; read?: { amount: number | null; date: string | null; payee: string | null; reference: string | null } };
 
 const today = () => new Date().toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric", timeZone: "UTC" });
-const RECEIPT = (amount: string) => `CITY FUEL STATION, MAIN ROAD
-Date: ${today()} 14:32
-PMS / DIESEL AGO 8.9L
+const RECEIPT = (amount: string) => `CORNER CAFE & CATERING
+Date: ${today()} 13:05
+Team lunch x4
 TOTAL PAID ${amount}
-POS Transfer Successful
-Session ID 000013261129143209004512345678
+Card payment approved
+Ref 000013261129143209004512345678
 Thank you`;
 
-const PER_REQUEST = 10_000;
-const DAILY = 25_000;
+// A dollar team member: limits in USD₮ and paid in USD₮, so the demo needs no exchange quote.
+const PER_REQUEST = 50;
+const DAILY = 120;
 const N = (n: number) => BigInt(Math.round(n * 1_000_000));
 
 function store() {
   const db = openDb("/tmp", ":memory:");
-  db.prepare("INSERT INTO businesses (name, wallet, policy, session_json, approval_over, owner_token, created_at) VALUES ('Demo store', ?, ?, '{}', 50000, 'demo', ?)").run(
+  db.prepare("INSERT INTO businesses (name, wallet, policy, session_json, approval_over, owner_token, created_at, version) VALUES ('Demo team', ?, ?, '{}', 100, 'demo', ?, 2)").run(
     "0x00000000000000000000000000000000000d3e01",
     "0x00000000000000000000000000000000000d3e02",
     now(),
   );
-  db.prepare("INSERT INTO staff (business_id, name, tg_id, wallet, per_request, daily, invite_token) VALUES (1, 'Tunde', NULL, ?, ?, ?, 'demo')").run(
+  db.prepare("INSERT INTO staff (business_id, name, tg_id, wallet, per_request, daily, invite_token, currency) VALUES (1, 'Alex', NULL, ?, ?, ?, 'demo', 'USDT')").run(
     "0x00000000000000000000000000000000000d3e03",
     PER_REQUEST,
     DAILY,
@@ -40,12 +41,12 @@ function store() {
   const deps: Deps = {
     db,
     bufferNaira: 0,
-    // Mirrors ImprestPolicy: registered staff only, caps per request and per day, one open advance.
+    // Mirrors ImprestTeam: registered staff only, caps per request and per day, one open advance.
     readLimits: async (_p, who) => {
       const registered = who.toLowerCase() === "0x00000000000000000000000000000000000d3e03";
       const open = (db.prepare("SELECT COUNT(*) AS n FROM requests WHERE status IN ('paid','review')").get() as { n: number }).n;
       const spent = (db.prepare("SELECT COALESCE(SUM(amount),0) AS t FROM requests WHERE status IN ('paid','review','retired')").get() as { t: number }).t;
-      return { active: registered, openAdvances: open, maxOpen: 1, perRequestUnits: N(registered ? PER_REQUEST : 0), dailyLeft: N(registered ? DAILY - spent : 0), floatLeft: N(100_000 - spent) };
+      return { active: registered, openAdvances: open, maxOpen: 1, perRequestUnits: N(registered ? PER_REQUEST : 0), dailyLeft: N(registered ? DAILY - spent : 0), floatLeft: N(500 - spent) };
     },
     cngnBalance: async () => N(1_000_000),
     quote: async () => {
@@ -68,29 +69,30 @@ async function receipt(deps: Deps, amount: string, said: string): Promise<Fiddle
   const text = RECEIPT(amount);
   const reading = parseReading("", text);
   const out = await submitReceipt(deps, 1, new TextEncoder().encode(text), "", null);
-  const ref = text.match(/Session ID (\d+)/)?.[1] ?? null;
+  const ref = text.match(/Ref (\d+)/)?.[1] ?? null;
   return step(said, out, { amount: reading.amount, date: reading.date, payee: reading.payee, reference: ref });
 }
 
 export async function fiddle(which: FiddleCase): Promise<FiddleStep[]> {
   const { db, deps } = store();
   const steps: FiddleStep[] = [];
+  const say = async (text: string, who = 1) => step(text, await ask(deps, who, text));
   if (which === "over") {
-    steps.push(step("25000 generator repair", await ask(deps, 1, "25000 generator repair")));
+    steps.push(await say("80 new headphones"));
   } else if (which === "open") {
-    steps.push(step("8000 diesel for generator", await ask(deps, 1, "8000 diesel for generator")));
-    steps.push(step("3000 transport", await ask(deps, 1, "3000 transport")));
+    steps.push(await say("40 team lunch"));
+    steps.push(await say("15 taxi to the venue"));
   } else if (which === "dup") {
-    steps.push(step("8000 diesel for generator", await ask(deps, 1, "8000 diesel for generator")));
-    steps.push(await receipt(deps, "₦7,850.00", "📷 receipt"));
-    steps.push(step("6000 diesel for generator", await ask(deps, 1, "6000 diesel for generator")));
-    steps.push(await receipt(deps, "₦7,850.00", "📷 the same receipt again"));
+    steps.push(await say("40 team lunch"));
+    steps.push(await receipt(deps, "$38.50", "📷 receipt"));
+    steps.push(await say("30 team lunch"));
+    steps.push(await receipt(deps, "$38.50", "📷 the same receipt again"));
   } else if (which === "stranger") {
-    db.prepare("INSERT INTO staff (business_id, name, wallet, per_request, daily, invite_token) VALUES (1, 'Stranger', '0x00000000000000000000000000000000000bad01', 10000, 25000, 'x')").run();
-    steps.push(step("8000 diesel for generator", await ask(deps, 2, "8000 diesel for generator")));
+    db.prepare("INSERT INTO staff (business_id, name, wallet, per_request, daily, invite_token, currency) VALUES (1, 'Stranger', '0x00000000000000000000000000000000000bad01', 50, 120, 'x', 'USDT')").run();
+    steps.push(await say("40 team lunch", 2));
   } else {
-    steps.push(step("8000 diesel for generator", await ask(deps, 1, "8000 diesel for generator")));
-    steps.push(await receipt(deps, "₦7,850.00", "📷 receipt"));
+    steps.push(await say("40 team lunch"));
+    steps.push(await receipt(deps, "$38.50", "📷 receipt"));
   }
   db.close();
   return steps;
