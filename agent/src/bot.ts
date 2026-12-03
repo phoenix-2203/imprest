@@ -110,6 +110,8 @@ export function makeBot(deps: Deps): Bot & { hooks: BotHooks } {
       const s = db.prepare("SELECT * FROM staff WHERE invite_token = ?").get(arg.slice(2)) as Staff | undefined;
       if (!s) return ctx.reply("That invite link isn't valid.");
       if (s.tg_id && s.tg_id !== me) return ctx.reply("This invite has already been used. Ask the owner for a new one.");
+      // One Telegram account is staff at one store at a time: an older link would answer instead of this one.
+      db.prepare("UPDATE staff SET tg_id = NULL WHERE tg_id = ? AND id != ?").run(me, s.id);
       db.prepare("UPDATE staff SET tg_id = ? WHERE id = ?").run(me, s.id);
       const b = business(s.business_id);
       return ctx.reply(
