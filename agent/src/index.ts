@@ -22,7 +22,7 @@ const app = makeApi({
   hooks: bot.hooks,
   policyOf: (wallet: Address) => publicClient.readContract({ address: config.factory(), abi: factoryAbi, functionName: "policyOf", args: [wallet] }),
 });
-app.get("/config.json", (c) => c.json({ factory: config.factory(), bot: me.username }));
+app.get("/config.json", (c) => c.json({ factory: config.factory(), bot: me.username, bills: config.bills }));
 app.use("/*", serveStatic({ root: "../web/dist" }));
 
 // Only reachable through the reverse proxy (Caddy), never directly from outside.

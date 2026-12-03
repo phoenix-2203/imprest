@@ -115,7 +115,7 @@ export function makeBot(deps: Deps): Bot & { hooks: BotHooks } {
       db.prepare("UPDATE staff SET tg_id = ? WHERE id = ?").run(me, s.id);
       const b = business(s.business_id);
       return ctx.reply(
-        `Hi ${s.name}, you're on ${b.name}'s petty cash: up to ₦${fmt(s.per_request)} per request, ₦${fmt(s.daily)} a day.\n\nTap what you need below. Cash goes to your wallet in cNGN; airtime and light are paid straight to the biller. After spending cash, send a photo of the receipt.\n\n/menu brings these buttons back any time.`,
+        `Hi ${s.name}, you're on ${b.name}'s petty cash: up to ₦${fmt(s.per_request)} per request, ₦${fmt(s.daily)} a day.\n\nTap what you need below. Cash goes to your wallet in cNGN${config.bills ? "; airtime and light are paid straight to the biller" : ""}. After spending it, send a photo of the receipt.\n\n/menu brings these buttons back any time.`,
         { reply_markup: menuFor(s) },
       );
     }
@@ -128,8 +128,8 @@ export function makeBot(deps: Deps): Bot & { hooks: BotHooks } {
     return `📊 Today you can still draw ₦${fmt(fromUnits(l.dailyLeft))} (up to ₦${fmt(fromUnits(l.perRequestUnits))} at a time). Open advances: ${l.openAdvances} of ${l.maxOpen}.`;
   }
   const returnUrl = (s: Staff) => (config.publicUrl.startsWith("https://") ? `${config.publicUrl}/staff.html#${s.invite_token}&return=1` : undefined);
-  const menuFor = (s: Staff) => staffMenu(changeOwed(db, s.id), returnUrl(s));
-  const handleText = installMenu(bot, deps, { staffOf, menuFor, limitsText, after: (r, out) => afterOutcome(r, out), txLink: tx });
+  const menuFor = (s: Staff) => staffMenu(changeOwed(db, s.id), returnUrl(s), config.bills);
+  const handleText = installMenu(bot, deps, { staffOf, menuFor, limitsText, after: (r, out) => afterOutcome(r, out), txLink: tx, bills: config.bills });
 
   bot.command("limits", async (ctx) => {
     const s = staffOf(ctx);
@@ -275,7 +275,7 @@ export function makeBot(deps: Deps): Bot & { hooks: BotHooks } {
 
   void bot.api
     .setMyCommands([
-      { command: "menu", description: "Ask for cash, buy airtime, pay for light" },
+      { command: "menu", description: config.bills ? "Ask for cash, buy airtime, pay for light" : "Ask for cash, send a receipt, see your limits" },
       { command: "limits", description: "What you can still draw today" },
       { command: "float", description: "Owner: float balance and today's spending" },
       { command: "report", description: "Owner: this month's petty cash book" },

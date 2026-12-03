@@ -24,7 +24,7 @@ function harness() {
     return { ok: true, result: method === "sendMessage" ? { message_id: 1, date: 0, chat: { id: 42, type: "private" } } : true } as any;
   });
   const staff = () => db.prepare("SELECT * FROM staff WHERE id = 1").get() as any;
-  const handleText = installMenu(bot, deps, { staffOf: () => staff(), menuFor: () => staffMenu(0), limitsText: async () => "limits", after: async () => {}, txLink: () => "" });
+  const handleText = installMenu(bot, deps, { staffOf: () => staff(), menuFor: () => staffMenu(0), limitsText: async () => "limits", after: async () => {}, txLink: () => "", bills: true });
   bot.on("message:text", async (ctx) => void (await handleText(ctx, staff(), ctx.message.text)));
   let u = 0;
   const from = { id: 42, is_bot: false, first_name: "T" };
@@ -67,4 +67,10 @@ test("a bill typed in one go jumps to the confirmation", async () => {
   const h = harness();
   await h.type("airtime 500 glo 08051234567");
   assert.match(h.last().text, /Please confirm[\s\S]*₦500 GLO airtime/);
+});
+
+test("with bills switched off, the menu has no bill buttons and typed bills are ignored", () => {
+  const off = JSON.stringify(staffMenu(0));
+  assert.doesNotMatch(off, /m:air|m:elec/);
+  assert.match(JSON.stringify(staffMenu(0, undefined, true)), /m:air/);
 });

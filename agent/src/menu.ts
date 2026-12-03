@@ -41,11 +41,10 @@ const amountIn = (t: string) => {
   return m ? Math.round(Number(m[1]) * (m[2] ? 1000 : 1) * 100) / 100 : null;
 };
 
-export function staffMenu(owed: number, returnUrl?: string) {
-  const kb = new InlineKeyboard()
-    .text("💵 Ask for cash", "m:cash").text("🧾 Send a receipt", "m:rcpt").row()
-    .text("📱 Buy airtime", "m:air").text("💡 Pay for light", "m:elec").row()
-    .text("📊 My limits", "m:lim");
+export function staffMenu(owed: number, returnUrl?: string, bills = false) {
+  const kb = new InlineKeyboard().text("💵 Ask for cash", "m:cash").text("🧾 Send a receipt", "m:rcpt").row();
+  if (bills) kb.text("📱 Buy airtime", "m:air").text("💡 Pay for light", "m:elec").row();
+  kb.text("📊 My limits", "m:lim");
   if (owed > 0 && returnUrl) kb.url(`↩️ Return ₦${fmt(owed)}`, returnUrl);
   return kb;
 }
@@ -59,6 +58,7 @@ export function installMenu(
     limitsText(s: Staff): Promise<string>;
     after(r: PettyRequest | undefined, out: Outcome): Promise<void>;
     txLink(h?: string | null): string;
+    bills?: boolean;
   },
 ) {
   const drafts = new Map<string, { d: Draft; at: number }>();
@@ -116,6 +116,7 @@ export function installMenu(
     if (!s) return;
     const m = ctx.match![1];
     if (m === "cash") return step(ctx, { flow: "cash", step: "amount" });
+    if ((m === "air" || m === "elec") && !h.bills) return show(ctx, "What do you need?", h.menuFor(s));
     if (m === "air") return step(ctx, { flow: "airtime", step: "network" });
     if (m === "elec") return step(ctx, { flow: "electricity", step: "disco" });
     clear(ctx);
@@ -168,7 +169,7 @@ export function installMenu(
     const d = get(ctx);
     if (!d) {
       // A bill typed in one go ("airtime 500 mtn 0803…") jumps straight to the confirmation.
-      const b = parseBill(text);
+      const b = h.bills ? parseBill(text) : null;
       if (!b) return false;
       if ("error" in b) return void (await ctx.reply(`${b.error}\nOr tap 📱 / 💡 in the /menu.`)), true;
       await step(ctx, b.kind === "airtime" ? { flow: "airtime", step: "confirm", ...b } : { flow: "electricity", step: "confirm", ...b });

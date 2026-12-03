@@ -20,6 +20,8 @@ function opt(name: string, fallback = ""): string {
 export const config = {
   rpcUrl: opt("CELO_RPC_URL", "https://forno.celo.org"),
   chainId: 42220,
+  /** Bills through AbaPay are hidden unless BILLS=on (AbaPay's service was paused, Dec 2026). */
+  bills: process.env.BILLS === "on",
   attributionCodes: opt("ATTRIBUTION_CODES", "imprest,celo_9bf0687adf2f")
     .split(",")
     .map((s) => s.trim())

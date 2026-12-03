@@ -32,7 +32,7 @@ export function liveDeps(db: DatabaseSync): Deps {
     quote: (taker, buyAmount) =>
       requestQuote({ apiKey: config.textileApiKey(), taker, sellToken: TOKENS.USDT, buyToken: TOKENS.cNGN, buyAmount }),
     reportSwap: (q, tx: Hex) => reportSwap(config.textileApiKey(), q.rfqId, tx),
-    async payBill(business, bill) {
+    payBill: !config.bills ? undefined : async (business, bill) => {
       // Never pay more than $1 per ₦700 of face value (AbaPay quotes about $1 per ₦1,350).
       const maxUnits = BigInt(Math.ceil((bill.amount / 700) * 1e6));
       const { status, body, text } = await payX402(loadSession(business.wallet, business.session_json!), billUrl(bill), TOKENS.USDT, maxUnits);
