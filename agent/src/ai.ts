@@ -26,9 +26,9 @@ const URL = "https://api.groq.com/openai/v1/chat/completions";
 
 export const ai = {
   key: () => process.env.GROQ_API_KEY ?? "",
-  // Groq's production text model for reading messages, and its image model for receipt photos (Dec 2026:
-  // Llama 4 Scout is gone; Qwen 3.8 takes images and answers in JSON). Override with GROQ_MODEL / GROQ_VISION_MODEL.
-  model: () => process.env.GROQ_MODEL || "llama-3.3-70b-versatile",
+  // Groq's text model for reading messages, and its image model for receipt photos (Dec 2026: Llama 4 Scout and
+  // Llama 3.3 aren't served to new keys; GPT-OSS and Qwen 3.8 are). Override with GROQ_MODEL / GROQ_VISION_MODEL.
+  model: () => process.env.GROQ_MODEL || "openai/gpt-oss-120b",
   visionModel: () => process.env.GROQ_VISION_MODEL || "qwen/qwen3.8-27b",
   /** AI_CHAT=off switches the chat layer off for everyone; on by default when a key is set. */
   chatOn: () => !!process.env.GROQ_API_KEY && (process.env.AI_CHAT ?? "on") !== "off",
@@ -39,23 +39,43 @@ export const ai = {
 type Fetch = typeof fetch;
 
 /** One Groq chat completion. Throws on anything but a clean answer; callers turn that into "no AI". */
+/**
+ * Reasoning models think before they answer, and the thinking counts against the answer's length: ask for as
+ * little as the model allows. Settings a model doesn't take are dropped on a retry.
+ */
+function thinkLess(model: string): Record<string, unknown> {
+  if (model.startsWith("openai/gpt-oss")) return { reasoning_effort: "low" };
+  if (model.startsWith("qwen/")) return { reasoning_effort: "none" };
+  return {};
+}
+
 export async function groq(messages: unknown[], opts: { model?: string; json?: boolean; timeoutMs?: number; maxTokens?: number } = {}, f: Fetch = fetch): Promise<string> {
-  const res = await f(URL, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${ai.key()}`, "Content-Type": "application/json" },
-    body: JSON.stringify({
-      model: opts.model ?? ai.model(),
-      messages,
-      temperature: 0,
-      max_completion_tokens: opts.maxTokens ?? 300,
-      ...(opts.json ? { response_format: { type: "json_object" } } : {}),
-    }),
-    signal: AbortSignal.timeout(opts.timeoutMs ?? 8_000),
-  });
+  const model = opts.model ?? ai.model();
+  const call = async (extra: Record<string, unknown>) =>
+    f(URL, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${ai.key()}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model,
+        messages,
+        temperature: 0,
+        max_completion_tokens: opts.maxTokens ?? 1024,
+        ...(opts.json ? { response_format: { type: "json_object" } } : {}),
+        ...extra,
+      }),
+      signal: AbortSignal.timeout(opts.timeoutMs ?? 10_000),
+    });
+  const extra = thinkLess(model);
+  let res = await call(extra);
+  if (res.status === 400 && Object.keys(extra).length) {
+    const why = await res.text();
+    if (/reasoning|unsupported|not supported|invalid/i.test(why)) res = await call({});
+    else throw new Error(`Groq 400: ${why.slice(0, 200)}`);
+  }
   if (!res.ok) throw new Error(`Groq ${res.status}: ${(await res.text()).slice(0, 200)}`);
   const body = (await res.json()) as any;
   const text = body?.choices?.[0]?.message?.content;
-  if (typeof text !== "string") throw new Error("Groq: empty answer");
+  if (typeof text !== "string" || !text.trim()) throw new Error("Groq: empty answer");
   // Reasoning models may think out loud first (<think>…</think>): only the answer after it counts.
   return text.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
 }
@@ -215,7 +235,7 @@ export async function readPhoto(bytes: Uint8Array, mime = "image/jpeg", opts: { 
         { role: "system", content: VISION },
         { role: "user", content: [{ type: "text", text: "Read this." }, { type: "image_url", image_url: { url: `data:${mime};base64,${Buffer.from(bytes).toString("base64")}` } }] },
       ],
-      { model: ai.visionModel(), json: true, timeoutMs: 20_000, maxTokens: 200 },
+      { model: ai.visionModel(), json: true, timeoutMs: 25_000, maxTokens: 1024 },
       opts.fetch,
     );
     const j = JSON.parse(raw.slice(raw.indexOf("{"), raw.lastIndexOf("}") + 1));

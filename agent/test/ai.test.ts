@@ -93,8 +93,30 @@ test("models: Groq's current text and image models by default; a reasoning pream
   const { ai, groq } = await import("../src/ai.js");
   delete process.env.GROQ_MODEL;
   delete process.env.GROQ_VISION_MODEL;
-  assert.equal(ai.model(), "llama-3.3-70b-versatile");
+  assert.equal(ai.model(), "openai/gpt-oss-120b");
   assert.equal(ai.visionModel(), "qwen/qwen3.8-27b");
   const out = await groq([], {}, fakeGroq('<think>the total is 5, not 702774</think>{"amount":5}'));
   assert.equal(out, '{"amount":5}');
+});
+
+test("reasoning models are asked to think little; a model that refuses the setting is asked again without it", async () => {
+  const { groq } = await import("../src/ai.js");
+  process.env.GROQ_API_KEY = "test";
+  const bodies: any[] = [];
+  let first = true;
+  const picky = (async (_u: any, init: any) => {
+    bodies.push(JSON.parse(init.body));
+    if (first) {
+      first = false;
+      return new Response('{"error":{"message":"reasoning_effort is not supported with this model"}}', { status: 400 });
+    }
+    return new Response(JSON.stringify({ choices: [{ message: { content: '{"action":"limits"}' } }] }), { status: 200 });
+  }) as typeof fetch;
+  assert.equal(await groq([], { model: "qwen/qwen3.8-27b" }, picky), '{"action":"limits"}');
+  assert.equal(bodies[0].reasoning_effort, "none");
+  assert.equal(bodies[1].reasoning_effort, undefined);
+  const seen: any[] = [];
+  await groq([], { model: "openai/gpt-oss-120b" }, fakeGroq("{}", seen));
+  assert.equal(seen[0].reasoning_effort, "low");
+  assert.equal(seen[0].max_completion_tokens, 1024);
 });
