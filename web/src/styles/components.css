@@ -5,7 +5,7 @@
 .imp-header__row { display: flex; align-items: center; gap: 1rem; min-height: 64px; }
 .imp-logo { display: inline-flex; align-items: center; gap: 0.55rem; color: var(--ink); text-decoration: none; font: 700 1.4rem/1 var(--font-display); letter-spacing: -0.045em; }
 .imp-logo svg { width: 30px; height: 30px; flex: none; }
-:root[data-theme="dark"] .imp-logo rect { fill: #1b2a23; }
+:root[data-theme="dark"] .imp-logo .imp-mark__tile { fill: #1b2a23; stroke: rgb(255 255 255 / 0.12); stroke-width: 1.5; }
 .imp-nav { display: flex; align-items: center; gap: 0.25rem; margin-left: auto; }
 .imp-nav a { color: var(--ink-2); text-decoration: none; padding: 0.5rem 0.7rem; border-radius: 8px; font-size: 0.9375rem; }
 .imp-nav a:hover, .imp-nav a[aria-current="page"] { color: var(--ink); background: var(--paper-2); }

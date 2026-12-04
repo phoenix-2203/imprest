@@ -37,11 +37,18 @@
 .imp-float small { display: block; color: var(--ink-2); font-size: 0.75rem; }
 .imp-float--1 { left: 2%; top: 300px; } .imp-float--2 { left: 8%; top: 420px; animation-delay: -2s; } .imp-float--3 { left: 8%; bottom: 50px; font-weight: 600; animation-delay: -4s; }
 @keyframes imp-bob { 50% { transform: translateY(-8px); } }
+/* one column (below 960px): the whole composition is centred as a group, chips size to their text */
+@media (max-width: 959px) {
+  .imp-herostage { width: 100%; max-width: 560px; margin-inline: auto; justify-items: center; }
+  .imp-float { width: max-content; max-width: 72%; }
+}
 @media (max-width: 720px) {
-  .imp-herostage { min-height: 560px; justify-items: center; padding-right: 0; }
-  .imp-herostage__card { left: -4%; top: 10px; }
+  .imp-herostage { min-height: 560px; }
+  .imp-herostage__card { left: 0; top: 10px; width: min(280px, 72%); }
   .imp-device { transform: scale(0.9); transform-origin: top center; margin-top: 60px; }
-  .imp-float--2 { right: 0; } .imp-float--1 { left: 0; }
+  .imp-float--1 { left: 0; }
+  .imp-float--2 { left: auto; right: 0; }
+  .imp-float--3 { left: 0; }
 }
 
 /* chat bubbles (how it works) */
