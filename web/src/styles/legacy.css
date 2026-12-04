@@ -51,3 +51,10 @@
 .imp-ow-need { display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap; padding: 0.85rem 0; border-top: 1px solid var(--rule); }
 .imp-ow-need__btns { display: flex; gap: 0.5rem; }
 .imp-legacy .card { box-shadow: 0 1px 2px rgb(11 31 23 / 0.04); }
+/* owner setup: where to send the float */
+.imp-legacy .fundbox { margin: 0.6rem 0 0.4rem; padding: 0.8rem; border: 1px solid var(--rule); border-radius: 14px; background: var(--card); }
+.imp-legacy .fundaddr { display: block; word-break: break-all; user-select: all; -webkit-user-select: all; font-size: 0.95rem; line-height: 1.45; padding: 0.55rem 0.7rem; border-radius: 10px; background: var(--paper, rgb(0 0 0 / 0.04)); cursor: text; }
+.imp-legacy .fundbtns { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0.6rem 0 0; }
+.imp-legacy .fundbtns > * { font-size: 0.9rem; white-space: nowrap; }
+.imp-legacy #qrBox { margin-top: 0.7rem; text-align: center; }
+.imp-legacy #qrBox img { background: #fff; padding: 8px; border-radius: 12px; }

@@ -217,6 +217,53 @@ function setupView() {
   };
 }
 
+const isMobile = /iPhone|iPad|Android/i.test(navigator.userAgent);
+/** Copy (with a select-the-text fallback), a QR of the plain address (every wallet and exchange reads it), and balance polling. */
+function wireFunding(wallet: string, usdt: bigint, celo: number) {
+  const addr = $("#fundAddr");
+  const copy = $<HTMLButtonElement>("#copyAddr");
+  const selectAddr = () => {
+    const r = document.createRange();
+    r.selectNodeContents(addr);
+    const sel = getSelection();
+    sel?.removeAllRanges();
+    sel?.addRange(r);
+  };
+  addr.onclick = selectAddr;
+  copy.onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(wallet);
+      copy.textContent = "Copied ✓";
+    } catch {
+      selectAddr();
+      document.execCommand?.("copy");
+      copy.textContent = "Selected: tap Copy";
+    }
+    setTimeout(() => (copy.textContent = "Copy address"), 2500);
+  };
+  const show = $<HTMLButtonElement>("#showQr");
+  const box = $("#qrBox");
+  show.onclick = async () => {
+    if (!box.hidden) return void ((box.hidden = true), (show.textContent = "Show QR code"));
+    const QRCode = (await import("qrcode")).default;
+    const qr = await QRCode.toDataURL(wallet, { margin: 1, width: 440 });
+    box.innerHTML = `<img src="${qr}" width=220 height=220 alt="QR code of the team wallet address ${esc(wallet)}"><p class=muted style="font-size:.85rem;margin:.4rem 0 0">Scan from any Celo wallet or exchange withdrawal screen. Pick the <b>Celo</b> network.</p>`;
+    box.hidden = false;
+    show.textContent = "Hide QR code";
+  };
+  // Balances refresh by themselves while this page is open.
+  const timer = setInterval(async () => {
+    if (!document.body.contains(addr)) return clearInterval(timer);
+    try {
+      const [u, c] = await Promise.all([
+        pub.readContract({ address: TOKENS.USDT, abi: erc20, functionName: "balanceOf", args: [wallet as Address] }),
+        pub.getBalance({ address: wallet as Address }),
+      ]);
+      if (u !== usdt || Math.abs(Number(c) / 1e18 - celo) > 0.001) { clearInterval(timer); render(); }
+    } catch {}
+  }, 10000);
+}
+
 async function fundAndActivateView(me: any) {
   const usdt = await pub.readContract({ address: TOKENS.USDT, abi: erc20, functionName: "balanceOf", args: [me.business.wallet] });
   const celo = Number(await pub.getBalance({ address: me.business.wallet })) / 1e18;
@@ -237,7 +284,13 @@ async function fundAndActivateView(me: any) {
   ${v2 ? "" : `<div class="imp-note imp-note--warn" style="margin-bottom:1rem">This store was set up on the old naira rules. Switch it to team rules: limits in dollars, each member paid in their own currency. Your wallet and its CELO stay as they are. <button class=ghost id=upgrade>Switch to team rules</button></div>`}
   <div class=card>
     <ol class=steps>
-      <li class=done>Team wallet created: <span class=mono>${esc(me.business.wallet)}</span></li>
+      <li class=done>Team wallet created. Send USD₮ and CELO <b>on the Celo network</b> to this address:
+        <div class=fundbox>
+          <code class="mono fundaddr" id=fundAddr>${esc(me.business.wallet)}</code>
+          <p class=fundbtns><button type=button id=copyAddr>Copy address</button> <button type=button class=ghost id=showQr>Show QR code</button>${isMobile ? ` <a class="btn ghost" href="ethereum:${TOKENS.USDT}@42220/transfer?address=${me.business.wallet}">Pay USD₮ from wallet app</a> <a class="btn ghost" href="ethereum:${me.business.wallet}@42220">Pay CELO from wallet app</a>` : ""}</p>
+          <div id=qrBox hidden></div>
+        </div>
+        <span class=muted style="font-size:.85rem">Only send on Celo. Tokens sent on another network (Ethereum, Tron, BNB…) won't arrive. Balances update here by themselves.</span></li>
       <li class="${usdt > 0n ? "done" : "now"}">Add USD₮ on Celo to that address (from an exchange or any Celo wallet). Balance: <b>${fromUnits(usdt).toFixed(2)} USD₮</b> <a href=# id=refresh>refresh</a></li>
       <li class="${usdt > 0n && celo >= 19 ? "now" : celo < 19 ? "now" : ""}">Add about <b>20 CELO</b> to the same address. Altana charges a one-time registration (about $1 in CELO, extra refunded) for your key and the agent's key. Balance: <b>${celo.toFixed(2)} CELO</b></li>
       <li class="${usdt > 0n && celo >= 19 ? "now" : ""}">Set your limits and switch the agent on.</li>
@@ -253,6 +306,7 @@ async function fundAndActivateView(me: any) {
     <p class=muted style="font-size:.85rem">${v2 ? "This creates your team's spending rules on Celo, lets them pay members from your USD₮ float (swapped by Textile into each member's own currency), and gives the agent a key (for as long as you choose above) that can only pay and close advances through those rules." : "This creates your petty cash rules on Celo, lets them pay out cNGN from your wallet, and gives the agent a key (for as long as you choose above) that can only convert USD₮ (up to your daily cap) and pay staff through those rules."} You can switch it off any time.</p>
   </div>`;
   $("#refresh").onclick = (e) => (e.preventDefault(), render());
+  wireFunding(me.business.wallet, usdt, celo);
   const up = document.querySelector<HTMLButtonElement>("#upgrade");
   if (up) up.onclick = busy(up, $("#out"), async () => {
     await api("/api/me", { method: "PATCH", token: store.token, body: JSON.stringify({ upgrade: true }) });
