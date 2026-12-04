@@ -8,7 +8,9 @@ import { buildBook, bookCsv, bookHtml } from "./report.js";
 import { records, recordsCsv, slipHtml, statementHtml, viewerFor } from "./slip.js";
 import { token, now, type Business, type Staff } from "./db.js";
 import { fromUnits } from "./chain.js";
-import { changeOwed, recordReturnTx } from "./onchain.js";
+import { changeOwed, owedByCurrency, recordReturnTx } from "./onchain.js";
+import { keyCanSell } from "./sweep.js";
+import { conversionCalls, type FirmQuote } from "./textile.js";
 import { fiddle, type FiddleCase } from "./demo.js";
 import { config } from "./config.js";
 import { CURRENCIES, currency, memberCur } from "./currencies.js";
@@ -25,6 +27,10 @@ export type ApiDeps = {
   rotateKey?(wallet: Address): { address: Address; publicKey: string };
   /** v2: reads teamFactory.teamOf(wallet) on chain. */
   teamOf?(wallet: Address): Promise<Address>;
+  /** Swap-back for the owner: a payout currency's balance in the team wallet, and a Textile quote selling it for USD₮. */
+  balanceOf?(token: Address, wallet: Address): Promise<bigint>;
+  quoteSell?(taker: Address, token: Address, sellUnits: bigint): Promise<FirmQuote>;
+  reportSwap?(q: FirmQuote, tx: `0x${string}`): Promise<void>;
   /** The bot's owner decisions (they also message the staff member). Falls back to the bare engine. */
   hooks?: { decide(id: number, approve: boolean): Promise<Outcome>; receipt(id: number, accept: boolean): Promise<Outcome> };
 };
@@ -134,7 +140,13 @@ export function makeApi(d: ApiDeps): Hono {
   app.patch("/api/me", async (c) => {
     const b = owner(c);
     if (!b) return c.json({ error: "unknown owner" }, 401);
-    const body = await c.req.json<{ approvalOver?: number; upgrade?: boolean; agentId?: string }>();
+    const body = await c.req.json<{ approvalOver?: number; upgrade?: boolean; agentId?: string; name?: string }>();
+    // The team's name (what members, the bot and the proof page show). Nothing on chain depends on it.
+    if (typeof body.name === "string") {
+      const name = body.name.replace(/\s+/g, " ").trim().slice(0, 80);
+      if (!name) return c.json({ error: "The team name can't be empty." }, 400);
+      db.prepare("UPDATE businesses SET name = ? WHERE id = ?").run(name, b.id);
+    }
     // The wallet's ERC-8004 agent number, once the owner registered it from the owner page.
     if (typeof body.agentId === "string" && /^\d{1,30}$/.test(body.agentId)) db.prepare("UPDATE businesses SET agent_id = ? WHERE id = ?").run(body.agentId, b.id);
     // Move a v1 (naira petty cash) store to v2 team rules before the agent is switched on, so its
@@ -160,11 +172,60 @@ export function makeApi(d: ApiDeps): Hono {
       .prepare("SELECT r.*, s.name AS staff_name FROM requests r JOIN staff s ON s.id = r.staff_id WHERE r.business_id = ? ORDER BY r.created_at DESC LIMIT 50")
       .all(b.id);
     return c.json({
-      business: { id: b.id, name: b.name, wallet: b.wallet, policy: b.policy, approvalOver: b.approval_over, version: b.version ?? 1, live: !!b.session_json, keyExpiry: b.session_json ? Number(JSON.parse(b.session_json).expiry) || null : null, agentId: b.agent_id ?? null, ownerLink: tg(`o_${b.owner_token}`) },
+      business: {
+        id: b.id, name: b.name, wallet: b.wallet, policy: b.policy, approvalOver: b.approval_over, version: b.version ?? 1, live: !!b.session_json,
+        keyExpiry: b.session_json ? Number(JSON.parse(b.session_json).expiry) || null : null, agentId: b.agent_id ?? null, ownerLink: tg(`o_${b.owner_token}`),
+        // Payout currencies the agent's key can swap back to USD₮ itself (keys granted before returns existed: none).
+        agentSwapsBack: Object.keys(CURRENCIES).filter((k) => k !== "USDT" && keyCanSell(b.session_json, currency(k).address)),
+      },
       sessionKey: d.sessionKey(b.wallet as Address),
-      staff: staff.map((s) => ({ ...s, changeOwed: changeOwed(db, s.id), inviteLink: tg(`s_${s.invite_token}`), webLink: `/staff.html#${s.invite_token}`, invite_token: undefined })),
+      staff: staff.map((s) => ({ ...s, changeOwed: changeOwed(db, s.id), owed: owedByCurrency(db, s.id), inviteLink: tg(`s_${s.invite_token}`), webLink: `/staff.html#${s.invite_token}`, invite_token: undefined })),
       requests,
     });
+  });
+
+  /** Today's indicative rate for each payout currency (units per USD₮), for caps set in dollars. */
+  app.get("/api/me/rates", async (c) => {
+    const b = owner(c);
+    if (!b) return c.json({ error: "unknown owner" }, 401);
+    const out: Record<string, number | null> = {};
+    await Promise.all(Object.keys(CURRENCIES).map(async (k) => (out[k] = await indicativeRate(d.engine, b.wallet as Address, k).catch(() => null))));
+    return c.json({ perUsd: out });
+  });
+
+  /**
+   * Returned money the agent's key can't swap back (keys from before returns existed): the owner does it with
+   * the passkey. This prices selling the whole balance of one currency for USD₮ and hands back the calls.
+   */
+  const ownerQuotes = new Map<string, { q: FirmQuote; businessId: number; at: number }>();
+  app.post("/api/me/swap-back", async (c) => {
+    const b = owner(c);
+    if (!b) return c.json({ error: "unknown owner" }, 401);
+    if (!d.balanceOf || !d.quoteSell) return c.json({ error: "Swapping isn't available here." }, 501);
+    const { currency: code } = await c.req.json<{ currency?: string }>();
+    if (!code || code === "USDT" || !CURRENCIES[code]) return c.json({ error: "Pick a payout currency." }, 400);
+    const cur = currency(code);
+    const bal = await d.balanceOf(cur.address, b.wallet as Address);
+    if (bal === 0n) return c.json({ error: `There's no ${cur.name} in the team wallet.` }, 409);
+    try {
+      const q = await d.quoteSell(b.wallet as Address, cur.address, bal);
+      ownerQuotes.set(q.rfqId, { q, businessId: b.id, at: Date.now() });
+      const calls = conversionCalls(q, cur.address).map((x) => ({ to: x.to, data: x.data, value: x.value.toString() }));
+      return c.json({ rfqId: q.rfqId, sell: Number(bal) / 10 ** cur.decimals, usd: Number(q.buyAmount) / 1e6, expiresAt: q.expiresAt, calls });
+    } catch (e: any) {
+      const msg = String(e?.message ?? e);
+      return c.json({ error: /minimum/i.test(msg) ? "That's below the smallest amount Textile will swap (about $1). It'll go with the next return." : "Couldn't get a price from Textile just now. Try again in a minute." }, 409);
+    }
+  });
+  app.post("/api/me/swap-back/done", async (c) => {
+    const b = owner(c);
+    if (!b) return c.json({ error: "unknown owner" }, 401);
+    const { rfqId, tx } = await c.req.json<{ rfqId?: string; tx?: string }>();
+    const held = rfqId ? ownerQuotes.get(rfqId) : undefined;
+    if (!held || held.businessId !== b.id || !tx || !/^0x[0-9a-fA-F]{64}$/.test(tx)) return c.json({ error: "unknown swap" }, 404);
+    ownerQuotes.delete(rfqId!);
+    await d.reportSwap?.(held.q, tx as `0x${string}`).catch(() => {});
+    return c.json({ ok: true });
   });
 
   /** Registers staff here; the owner's browser writes the same limits on chain with setStaff. */
@@ -212,6 +273,10 @@ export function makeApi(d: ApiDeps): Hono {
     return c.json({
       name: s.name, business: b.name, perRequest: s.per_request, daily: s.daily, leftToday: left, open,
       changeOwed: changeOwed(db, s.id), storeWallet: b.wallet, staffWallet: s.wallet,
+      // Change owed in each currency it was paid in, with the token to send it back in.
+      owed: owedByCurrency(db, s.id).map((o) => ({ ...o, token: { address: currency(o.currency).address, decimals: currency(o.currency).decimals } })),
+      // What a v2 member can ask to be paid in, per request (their own currency first).
+      currencies: b.version === 2 ? [memberCur(b, s), ...Object.keys(CURRENCIES).filter((k) => k !== memberCur(b, s))].map((k) => ({ code: k, address: currency(k).address, decimals: currency(k).decimals })) : [],
       version: b.version ?? 1, currency: memberCur(b, s),
       token: { address: currency(memberCur(b, s)).address, decimals: currency(memberCur(b, s)).decimals },
       history: db
@@ -225,7 +290,8 @@ export function makeApi(d: ApiDeps): Hono {
     const s = staffByInvite(c.req.param("invite"));
     if (!s) return c.json({ error: "unknown invite" }, 404);
     const b = db.prepare("SELECT * FROM businesses WHERE id = ?").get(s.business_id) as Business;
-    const cur = memberCur(b, s);
+    const asked = c.req.query("currency");
+    const cur = b.version === 2 && asked && CURRENCIES[asked] ? asked : memberCur(b, s);
     if (b.version !== 2 || !b.policy) return c.json({ currency: cur, perUsd: null });
     return c.json({ currency: cur, perUsd: await indicativeRate(d.engine, b.wallet as Address, cur) });
   });
@@ -233,8 +299,8 @@ export function makeApi(d: ApiDeps): Hono {
   app.post("/api/staff/:invite/ask", async (c) => {
     const s = staffByInvite(c.req.param("invite"));
     if (!s) return c.json({ error: "unknown invite" }, 404);
-    const { text } = await c.req.json<{ text?: string }>();
-    const out = await ask(d.engine, s.id, String(text ?? "").slice(0, 200));
+    const { text, currency: payIn } = await c.req.json<{ text?: string; currency?: string }>();
+    const out = await ask(d.engine, s.id, String(text ?? "").slice(0, 200), undefined, payIn && CURRENCIES[payIn] ? payIn : undefined);
     return c.json({ ok: out.ok, message: out.message, status: out.request?.status, tx: out.request?.pay_tx });
   });
 
@@ -246,7 +312,9 @@ export function makeApi(d: ApiDeps): Hono {
     if (!hash || !/^0x[0-9a-fA-F]{64}$/.test(hash)) return c.json({ error: "transaction hash required" }, 400);
     const b = db.prepare("SELECT * FROM businesses WHERE id = ?").get(s.business_id) as Business;
     const amount = await recordReturnTx(db, b, s, hash as `0x${string}`).catch(() => 0);
-    return c.json({ ok: amount > 0, amount, stillOwed: changeOwed(db, s.id) });
+    // A return in a payout currency goes back to USD₮ (or the owner is told how).
+    if (amount > 0 && b.version === 2) void d.engine.sweep?.(b).catch(() => {});
+    return c.json({ ok: amount > 0, amount, stillOwed: changeOwed(db, s.id), owed: owedByCurrency(db, s.id) });
   });
 
   /**
@@ -305,8 +373,14 @@ export function makeApi(d: ApiDeps): Hono {
     if (!s) return c.json({ error: "unknown invite" }, 404);
     const { hash } = await c.req.json<{ hash?: string }>().catch(() => ({ hash: "" }));
     if (!/^0x[0-9a-fA-F]{64}$/.test(String(hash ?? ""))) return c.json({ error: "That doesn't look like a transaction hash (0x and 64 characters)." }, 400);
-    const out = await retireWithTx(d.engine, s.id, hash as `0x${string}`);
-    return c.json({ ok: out.ok, message: out.message, status: out.request?.status, tx: out.request?.retire_tx });
+    try {
+      const out = await retireWithTx(d.engine, s.id, hash as `0x${string}`);
+      return c.json({ ok: out.ok, message: out.message, status: out.request?.status, tx: out.request?.retire_tx });
+    } catch (e: any) {
+      // Usually a transaction that isn't mined (or visible to our node) yet: say so, and the page tries again.
+      console.error("[retire-tx]", String(e?.shortMessage ?? e?.message ?? e).slice(0, 200));
+      return c.json({ ok: false, pending: true, message: "I can't see that transaction on Celo yet. Give it a few seconds and try again." });
+    }
   });
 
   // ------------------------------------------------------------ "try to fiddle it" (no money moves)

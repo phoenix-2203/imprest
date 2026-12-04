@@ -23,13 +23,29 @@ const TEAM_TOKENS: Address[] = [
   "0x337E7456B420bD3481e7FA61fA9850343d610d34", // wMXN
   "0x8a1D45e102e886510e891d2Ec656a708991e2D76", // wCOP
 ];
+/** The payout currencies other than USD₮, with their token units (mirrors agent/src/currencies.ts). */
+const LOCAL: { code: string; address: Address; decimals: number }[] = [
+  { code: "cNGN", address: TOKENS.cNGN, decimals: 6 },
+  { code: "IDRX", address: "0x18Bc5bcC660cf2B9cE3cd51a404aFe1a0cBD3C22", decimals: 2 },
+  { code: "wBRL", address: "0xD76f5Faf6888e24D9F04Bf92a0c8B921FE4390e0", decimals: 18 },
+  { code: "wARS", address: "0x0DC4F92879B7670e5f4e4e6e3c801D229129D90D", decimals: 18 },
+  { code: "wMXN", address: "0x337E7456B420bD3481e7FA61fA9850343d610d34", decimals: 18 },
+  { code: "wCOP", address: "0x8a1D45e102e886510e891d2Ec656a708991e2D76", decimals: 18 },
+];
+const localUnits = (n: number, decimals: number) => BigInt(Math.floor(n)) * 10n ** BigInt(decimals);
 let admin: { wallet: { address: Address }; signer: Signer } | null = null;
 
 /** Same scope as agent/src/permissions.ts: convert USD₮ and pay through the policy. Nothing else. */
-function agentPermissions(policy: Address, usdtPerDay: number, team = false) {
+function agentPermissions(policy: Address, usdtPerDay: number, team = false, perUsd: Record<string, number | null> = {}) {
   // v2 (same as agent/src/permissions.ts teamPermissions): the float swaps on Textile, and the team
-  // contract measures the cost between mark and advance.
-  if (team)
+  // contract measures the cost between mark and advance. Money a member sends back is sold for USD₮:
+  // each payout currency may be approved (the wallet revokes approvals after each batch), capped per day
+  // at the USD₮ cap converted at today's rate.
+  if (team) {
+    const local = LOCAL.flatMap((l) => {
+      const rate = perUsd[l.code];
+      return rate && rate > 0 ? [{ token: l.address, limit: localUnits(usdtPerDay * rate, l.decimals) }] : [];
+    });
     return {
       calls: [
         { to: TOKENS.USDT, signature: "approve(address,uint256)" },
@@ -37,9 +53,11 @@ function agentPermissions(policy: Address, usdtPerDay: number, team = false) {
         { to: policy, signature: "mark(address)" },
         { to: policy, signature: "advance(bytes32,address,address,uint128,uint128,bytes32)" },
         { to: policy, signature: "retire(bytes32,uint128,bytes32)" },
+        ...local.map((l) => ({ to: l.token, signature: "approve(address,uint256)" })),
       ],
-      spend: [{ token: TOKENS.USDT, limit: units(usdtPerDay), period: "day" as const }],
+      spend: [{ token: TOKENS.USDT, limit: units(usdtPerDay), period: "day" as const }, ...local.map((l) => ({ token: l.token, limit: l.limit, period: "day" as const }))],
     };
+  }
   return {
     calls: [
       { to: TOKENS.USDT, signature: "approve(address,uint256)" },
@@ -303,7 +321,7 @@ async function fundAndActivateView(me: any) {
     </ol>
     <div class=row>
       <div><label>Most the whole team can draw in a day (${cur})</label><input id=floatCap type=number value=${v2 ? 200 : 100000} min=1></div>
-      <div><label>${v2 ? "Most USD₮ the agent may move in a day" : "Most USD₮ the agent may convert in a day"}</label><input id=usdtCap type=number value=100 min=1></div>
+      <div><label>${v2 ? "Most USD₮ the agent may move in a day" : "Most USD₮ the agent may convert in a day"}</label><input id=usdtCap type=number value=100 min=1>${v2 ? `<span class=muted style="font-size:.8rem;display:block;margin-top:.25rem">Also caps, at today's rate, how much returned money in each currency it can swap back to USD₮.</span>` : ""}</div>
       <div><label>Ask me before paying more than (${cur})</label><input id=approve type=number value=${me.business.approvalOver}></div>
       <div><label>Agent key lasts</label><select id=keyDays><option value=7>7 days</option><option value=30 selected>30 days</option><option value=90>90 days</option></select></div>
     </div>
@@ -347,16 +365,33 @@ async function fundAndActivateView(me: any) {
     }
     if (missing.length) await exec(missing.map((t) => ({ to: t, data: encodeFunctionData({ abi: erc20, functionName: "approve", args: [p, 2n ** 255n] }) })), NATIVE_TOKEN as Address);
     const a = await unlock();
-    const grant = (key: { address: Address; publicKey: `0x${string}` }) => client.grantSession({
+    // Today's rates turn the one USD₮ cap into a cap for each payout currency (for swapping returns back).
+    const rates: Record<string, number | null> = v2 ? ((await api("/api/me/rates", { token: store.token }).catch(() => null))?.perUsd ?? {}) : {};
+    // If the returns permissions are ever refused, switch on without them: returns then need the owner's passkey.
+    let withReturns = v2;
+    const grantOnce = (key: { address: Address; publicKey: `0x${string}` }) => client.grantSession({
       wallet: a.wallet,
       signer: a.signer,
       sessionSigner: agentSigner(key),
-      permissions: agentPermissions(p, usdtCap, v2),
+      permissions: agentPermissions(p, usdtCap, v2, withReturns ? rates : {}),
       expiry: Math.floor(Date.now() / 1000) + keyDays * 86400,
       // Setup is paid in CELO, so a team can switch the agent on before its USD₮ float arrives.
       feeToken: NATIVE_TOKEN as Address,
       x402Tokens: [TOKENS.USDT], // bills: lets the agent's key sign USD₮ payments to billers, inside the same daily cap
     });
+    const grant = async (key: { address: Address; publicKey: `0x${string}` }) => {
+      try {
+        const r: any = await grantOnce(key);
+        if (r?.status === "granted" || !withReturns || /already registered/i.test(JSON.stringify(r ?? ""))) return r;
+        throw new Error(JSON.stringify(r?.legs ?? r ?? "").slice(0, 300));
+      } catch (e: any) {
+        const msg = String(e?.message ?? e);
+        if (!withReturns || /already registered/i.test(msg) || !/permission|spend|token|limit|selector|call|invalid/i.test(msg)) throw e;
+        console.warn("[grant] returns permissions refused, switching on without them:", msg.slice(0, 300));
+        withReturns = false;
+        return grantOnce(key);
+      }
+    };
     // A key revoked earlier can't be registered again: get the agent a fresh one and grant that instead.
     const reused = (x: unknown) => /already registered/i.test(x instanceof Error ? x.message : JSON.stringify(x ?? ""));
     let session: any = await grant(me.sessionKey).catch((e) => (reused(e) ? null : Promise.reject(e)));
@@ -373,6 +408,70 @@ async function fundAndActivateView(me: any) {
 }
 
 // ------------------------------------------------------------------ dashboard
+
+/** The owner renames the team (members, the bot and the proof page show the new name). */
+function wireRename(me: any) {
+  const form = $<HTMLFormElement>("#renameForm");
+  const open = (on: boolean) => {
+    form.hidden = !on;
+    $("#teamName").hidden = on;
+    if (on) $<HTMLInputElement>("#newName").focus();
+  };
+  $("#rename").onclick = () => open(true);
+  $("#renameCancel").onclick = () => open(false);
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const name = $<HTMLInputElement>("#newName").value.trim();
+    const out = $("#renameOut");
+    if (!name) return void ((out.className = "msg bad"), (out.textContent = "The team name can't be empty."));
+    try {
+      await api("/api/me", { method: "PATCH", token: store.token, body: JSON.stringify({ name }) });
+      await render();
+    } catch (err: any) {
+      out.className = "msg bad";
+      out.textContent = err?.message ?? String(err);
+    }
+  };
+  void me;
+}
+
+/**
+ * Payout currencies sitting in the team wallet are money members sent back. The agent swaps them to USD₮
+ * when its key allows (keys granted since returns were added); older keys can't, so the owner swaps them
+ * here with the passkey: one tap, Textile's price for the whole balance.
+ */
+async function showReturns(me: any) {
+  const card = document.querySelector<HTMLElement>("#returnsCard");
+  if (!card) return;
+  const bals = await Promise.all(LOCAL.map(async (l) => ({ ...l, bal: await pub.readContract({ address: l.address, abi: erc20, functionName: "balanceOf", args: [me.business.wallet] }).catch(() => 0n) })));
+  const held = bals.filter((b) => b.bal > 0n);
+  if (!held.length) return;
+  const auto: string[] = me.business.agentSwapsBack ?? [];
+  card.hidden = false;
+  $("#returnsBody").innerHTML = `<p class=muted>Members sent these back. The float is kept in USD₮, so they're swapped back on Textile.</p>
+    <ul class=returnslist>${held
+      .map((b) => {
+        const n = Number(b.bal) / 10 ** b.decimals;
+        return `<li><b>${esc(money(b.code, Math.round(n * 100) / 100))}</b> ${
+          auto.includes(b.code)
+            ? `<span class=muted>· the agent swaps this back by itself</span>`
+            : `<button type=button class=ghost data-swapback="${b.code}">Swap to USD₮</button>`
+        }</li>`;
+      })
+      .join("")}</ul>
+    ${held.some((b) => !auto.includes(b.code)) ? `<p class=muted style="font-size:.82rem">Your agent's key is from before returns were added, so swapping back needs your passkey. Under about $1, Textile won't swap it yet; it goes with the next return.</p>` : ""}`;
+  document.querySelectorAll<HTMLButtonElement>("[data-swapback]").forEach((btn) => {
+    btn.onclick = busy(btn, $("#returnsOut"), async () => {
+      const code = btn.dataset.swapback!;
+      const q = await api("/api/me/swap-back", { method: "POST", token: store.token, body: JSON.stringify({ currency: code }) });
+      const hash = await exec(q.calls.map((c: any) => ({ to: c.to, data: c.data, value: BigInt(c.value) })));
+      await api("/api/me/swap-back/done", { method: "POST", token: store.token, body: JSON.stringify({ rfqId: q.rfqId, tx: hash }) }).catch(() => {});
+      $("#returnsOut").className = "msg ok";
+      $("#returnsOut").textContent = `Swapped ${money(code, q.sell)} for ${money("USDT", Math.round(q.usd * 100) / 100)} USD₮.`;
+      setTimeout(render, 2500);
+    });
+  });
+}
 
 async function dashboardView(me: any) {
   const [usdt, cngn] = await Promise.all([TOKENS.USDT, TOKENS.cNGN].map((t) => pub.readContract({ address: t, abi: erc20, functionName: "balanceOf", args: [me.business.wallet] })));
@@ -404,7 +503,8 @@ async function dashboardView(me: any) {
   const needs = me.requests.filter((r: any) => r.status === "pending_approval" || r.status === "review");
   const pct = floatCap > 0 ? Math.min(100, Math.round((paidToday / floatCap) * 100)) : 0;
   app.innerHTML = `
-  <div class="imp-ow-head"><div><p class="imp-eyebrow" style="margin:0">Owner</p><h1>${esc(me.business.name)}</h1></div>
+  <div class="imp-ow-head"><div><p class="imp-eyebrow" style="margin:0">Owner · <button type=button class=linkbtn id=rename aria-label="Rename the team">Rename</button></p><h1 id=teamName>${esc(me.business.name)}</h1>
+    <form id=renameForm hidden class=renameform><input id=newName maxlength=80 value="${esc(me.business.name)}" aria-label="Team name"> <button>Save</button> <button type=button class=ghost id=renameCancel>Cancel</button><div id=renameOut class=msg></div></form></div>
     <span class="imp-stamp imp-stamp--${me.business.live ? "on" : "off"}">${me.business.live ? `Agent on${daysLeft != null ? ` · ${Math.max(0, daysLeft)} days left` : ""}` : "Agent off"}</span></div>
   ${v2 && latestTeam != null && getAddress(latestTeam) !== getAddress(me.business.policy) ? `<p class="imp-note imp-note--warn">There's a newer team contract: payouts in other currencies need it. Press <b>Revoke the agent now</b> below, then <b>Move to the new team contract</b>. Your wallet and USD₮ stay as they are.</p>` : ""}
   ${usdt === 0n ? `<p class="imp-note imp-note--warn"><b>Add your team's USD₮ float to start paying members.</b> Send USD₮ on the Celo network to the team wallet: <a href="#teamWallet">address and QR code</a>. Members' requests wait until it arrives.</p>` : ""}
@@ -454,6 +554,7 @@ async function dashboardView(me: any) {
     </div>
     <span class=muted style="font-size:.85rem">Rules contract: <a class=mono href="https://celoscan.io/address/${esc(me.business.policy)}" target=_blank>${short(me.business.policy)}</a></span>
   </div>
+  ${v2 ? `<div class=card id=returnsCard hidden><h2>Returned money</h2><div id=returnsBody></div><div id=returnsOut class=msg aria-live=polite></div></div>` : ""}
   <div class=card>
     <h2>Get approvals on Telegram</h2>
     <p class=muted>Open this once on your phone so the agent can ask you before large payments and tell you about every payment.</p>
@@ -492,7 +593,7 @@ async function dashboardView(me: any) {
     ${me.requests
       .map(
         (r: any) => `<tr><td>${new Date(r.created_at * 1000).toLocaleString("en-NG", { dateStyle: "short", timeStyle: "short" })}</td><td>${esc(r.staff_name)}</td>
-        <td>${esc(r.purpose)} <span class=muted>(${esc(r.category)})</span></td><td>${amt(r, r.amount)}${dollars(r)}${r.receipt_amount != null ? `<br><span class=muted>receipt ${amt(r, r.receipt_amount)}</span>` : ""}</td>
+        <td>${esc(r.purpose)} <span class=muted>(${esc(r.category)})</span></td><td>${amt(r, r.amount)}${dollars(r)}${r.receipt_amount != null ? `<br><span class=muted>${r.status === "retired" && r.receipt_amount === 0 ? "returned in full" : `receipt ${amt(r, r.receipt_amount)}`}</span>` : ""}</td>
         <td><span class="pill ${esc(r.status)}">${esc(r.status.replace("_", " "))}</span></td>
         <td>${txLink(r.pay_tx, "paid")} ${txLink(r.retire_tx, "retired", true)} <a href="/slip/${esc(store.token)}/${r.id}" target=_blank>receipt</a> ${r.receipt_path ? `<a href="/receipt/${esc(store.token)}/${r.id}" target=_blank>photo</a>` : ""}</td></tr>`,
       )
@@ -538,6 +639,8 @@ async function dashboardView(me: any) {
   </div>`;
 
   wireFunding(me.business.wallet, usdt, Number(celoBal) / 1e18);
+  wireRename(me);
+  if (v2) void showReturns(me);
   document.querySelectorAll<HTMLButtonElement>("[data-copy]").forEach((b) => {
     b.onclick = async () => {
       const label = b.textContent;

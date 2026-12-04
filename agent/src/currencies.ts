@@ -37,6 +37,25 @@ export function money(code: string, amount: number): string {
   return `${c.prefix}${amount.toLocaleString("en-US", { minimumFractionDigits: Number.isInteger(amount) ? 0 : 2, maximumFractionDigits: 2 })}`;
 }
 
+/**
+ * A currency named in a typed request: "$20 claude", "20 usdt claude", "R$50 lunch", "₦5000 data".
+ * Longer signs are checked first so "R$"/"MX$" aren't read as "$". Plain "pesos" is ambiguous: no match.
+ */
+export function detectCurrency(text: string): string | null {
+  const t = text.toLowerCase();
+  const signs: [RegExp, string][] = [
+    [/col\$|\bwcop\b|\bcop\b|colombian/, "wCOP"],
+    [/ar\$|\bwars\b|\bars\b|argentin/, "wARS"],
+    [/mx\$|\bwmxn\b|\bmxn\b|mexican/, "wMXN"],
+    [/r\$|\bwbrl\b|\bbrl\b|\breais\b|\breal\b/, "wBRL"],
+    [/\brp\s?\d|\bidrx?\b|\brupiah\b/, "IDRX"],
+    [/₦|\bc?ngn\b|\bnaira\b/, "cNGN"],
+    [/us\$|\$|\busd[t₮]?\b|\bdollars?\b/, "USDT"],
+  ];
+  for (const [re, code] of signs) if (re.test(t)) return code;
+  return null;
+}
+
 /** A request's own currency: v2 rows carry one; rows from before (v1 stores) are naira. */
 export const reqCur = (r: { currency?: string | null }) => r.currency ?? "cNGN";
 export const reqMoney = (r: { currency?: string | null }, n: number) => money(reqCur(r), n);

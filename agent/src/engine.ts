@@ -6,8 +6,9 @@ import { conversionCalls, type Call, type FirmQuote } from "./textile.js";
 import { now, type Business, type PettyRequest, type Staff } from "./db.js";
 import { judge, referenceIn, fingerprint, type Reading } from "./receipt.js";
 import { describeBill, type Bill, type BillReceipt } from "./bills.js";
-import { PRESETS, currency, limitMoney, reqMoney, money, units } from "./currencies.js";
+import { CURRENCIES, PRESETS, currency, detectCurrency, limitMoney, reqMoney, money, units } from "./currencies.js";
 import { teamAbi } from "./chain.js";
+import { recordReturns } from "./onchain.js";
 
 /** What the engine needs from the outside world; swapped for fakes in tests. */
 export type Deps = {
@@ -25,7 +26,9 @@ export type Deps = {
   /** cNGN transfers in a transaction, for retiring an advance with an onchain payment instead of a photo. */
   /** v2: a firm Textile quote with the float (team wallet) as taker, buying exactly `buyUnits` of `token` with USD₮. */
   quoteFor?: (taker: Address, token: Address, buyUnits: bigint) => Promise<FirmQuote>;
-  readTransfers?: (hash: Hex, token?: Address, decimals?: number) => Promise<{ transfers: { from: string; to: string; amount: number }[]; time: number; ok: boolean }>;
+  readTransfers?: (hash: Hex, token?: Address, decimals?: number) => Promise<{ transfers: { from: string; to: string; amount: number; logIndex?: number }[]; time: number; ok: boolean }>;
+  /** v2: swaps payout currencies sitting in the team wallet (returned money) back to USD₮. Never throws. */
+  sweep?: (business: Business) => Promise<void>;
   /** Independent onchain confirmation (paid x402 RPC on buy). Runs after the reply; never blocks staff. */
   confirmTx?: (hash: Hex) => Promise<boolean>;
   /** Pays a bill from the float over x402 (AbaPay, USD₮ on Celo) and returns AbaPay's confirmation. */
@@ -56,8 +59,11 @@ function logTx(d: Deps, hash: Hex, businessId: number, kind: string, detail: str
   }
 }
 
-/** A staff member asks. Returns what to tell them; pays straight away when no approval is needed. */
-export async function ask(d: Deps, staffId: number, text: string, category?: Category): Promise<Outcome> {
+/**
+ * A staff member asks. Returns what to tell them; pays straight away when no approval is needed.
+ * v2: paid in `payIn` if given, else a currency named in the text ("$20 claude"), else the member's own.
+ */
+export async function ask(d: Deps, staffId: number, text: string, category?: Category, payIn?: string): Promise<Outcome> {
   const found = parseRequest(text);
   const parsed = found && category ? { ...found, category } : found;
   if (!parsed) return { ok: false, message: 'Tell me the amount and what it\'s for, e.g. "120 design assets".' };
@@ -74,7 +80,8 @@ export async function ask(d: Deps, staffId: number, text: string, category?: Cat
   };
   // v2 teams: the member is paid in their own currency; every limit is in USD₮, so price it first.
   const v2 = b.version === 2;
-  const cur = v2 ? (s.currency ?? "USDT") : "cNGN";
+  const chosen = payIn && CURRENCIES[payIn] ? payIn : detectCurrency(text);
+  const cur = v2 ? (chosen ?? s.currency ?? "USDT") : "cNGN";
   let costUsd = parsed.amount;
   let firm: FirmQuote | null = null;
   if (v2 && cur !== "USDT") {
@@ -412,15 +419,40 @@ export async function retireWithTx(d: Deps, staffId: number, hash: Hex): Promise
   const cur = currency(b.version === 2 ? (r.currency ?? "USDT") : "cNGN");
   const { transfers, time, ok } = await d.readTransfers(hash, cur.address, cur.decimals);
   if (!ok) return { ok: false, message: "That transaction failed onchain." };
-  const mine = transfers.filter(
-    (t) => t.from.toLowerCase() === s.wallet.toLowerCase() && ![b.wallet, b.policy ?? ""].map((x) => x.toLowerCase()).includes(t.to.toLowerCase()),
-  );
-  if (!mine.length) return { ok: false, message: `I can't see a ${cur.name} payment from your wallet to a vendor in that transaction.` };
+  const fromMe = transfers.filter((t) => t.from.toLowerCase() === s.wallet.toLowerCase());
+  // Sent back to the team wallet = money returned; to anyone else (not the rules contract) = paid to a vendor.
+  const back = fromMe.filter((t) => t.to.toLowerCase() === b.wallet.toLowerCase());
+  const mine = fromMe.filter((t) => ![b.wallet, b.policy ?? ""].map((x) => x.toLowerCase()).includes(t.to.toLowerCase()));
+  if (!mine.length && !back.length) return { ok: false, message: `I can't see a ${cur.name} payment from your wallet to a vendor in that transaction.` };
   if (time < (r.paid_at ?? r.created_at)) return { ok: false, message: "That payment was made before this advance was paid." };
   const spent = Math.round(mine.reduce((n, t) => n + t.amount, 0) * 100) / 100;
+  const returned = Math.round(back.reduce((n, t) => n + t.amount, 0) * 100) / 100;
   if (spent > r.amount) return { ok: false, message: `That payment is ${reqMoney(r, spent)}, more than your ${reqMoney(r, r.amount)} advance.` };
-  d.db.prepare("UPDATE requests SET receipt_ref = ?, receipt_reading = ? WHERE id = ?").run(ref, JSON.stringify({ amount: spent, kind: "onchain", payee: mine[0].to, date: new Date(time * 1000).toISOString().slice(0, 10) }), r.id);
-  return retire(d, staffId, new TextEncoder().encode(ref), spent, "", r.id);
+  // Only money sent back and nothing spent: that has to be the whole advance. Part of it needs proof of the
+  // rest (a receipt), and then whatever's left is change, returned the usual way.
+  if (!mine.length && returned + 0.005 < r.amount) {
+    return {
+      ok: false,
+      message: `That sends back ${reqMoney(r, returned)} of your ${reqMoney(r, r.amount)} advance. If you spent the rest, send its receipt or payment first; what's left is then change, and this return counts toward it.`,
+    };
+  }
+  const kind = mine.length ? "onchain" : "returned";
+  d.db
+    .prepare("UPDATE requests SET receipt_ref = ?, receipt_reading = ? WHERE id = ?")
+    .run(ref, JSON.stringify({ amount: spent, kind, payee: mine[0]?.to ?? b.wallet, returned, date: new Date(time * 1000).toISOString().slice(0, 10) }), r.id);
+  const out = await retire(d, staffId, new TextEncoder().encode(ref), spent, "", r.id);
+  if (!out.ok || !back.length) return out;
+  // The money sent back is change returned (it may also settle change owed from earlier advances in this currency).
+  recordReturns(d.db, b, s, hash, back, b.version === 2 ? (r.currency ?? "USDT") : null);
+  // The public proof page reads this: a returned advance isn't "proof for ₦0".
+  if (!mine.length && out.request?.retire_tx) d.db.prepare("UPDATE txlog SET detail = ? WHERE hash = ?").run(`${reqMoney(r, r.amount)} returned in full`, out.request.retire_tx);
+  if (b.version === 2 && (r.currency ?? "USDT") !== "USDT" && d.sweep) void d.sweep(b).catch(() => {});
+  return {
+    ...out,
+    message: mine.length
+      ? `Retired: ${reqMoney(r, spent)} spent and ${reqMoney(r, returned)} sent back to the team. Thank you.`
+      : `Returned in full: ${reqMoney(r, returned)} is back with the team, and the advance is closed. Thank you.`,
+  };
 }
 
 /** How many units of `cur` one USD₮ buys right now, from a Textile quote; cached two minutes per currency. */

@@ -2,7 +2,7 @@ import { InlineKeyboard, type Bot, type Context } from "grammy";
 import { ask, askBill, type Deps, type Outcome } from "./engine.js";
 import { describeBill, parseBill, type Bill } from "./bills.js";
 import { CATEGORIES, type Category } from "./rules.js";
-import { PRESETS as CASH, currency, memberCur, money } from "./currencies.js";
+import { CURRENCIES, PRESETS as CASH, currency, memberCur, money } from "./currencies.js";
 import type { PettyRequest, Staff } from "./db.js";
 
 /**
@@ -11,7 +11,7 @@ import type { PettyRequest, Staff } from "./db.js";
  */
 
 type Draft =
-  | { flow: "cash"; step: "amount" | "category" | "note" | "confirm"; amount?: number; category?: Category; note?: string }
+  | { flow: "cash"; step: "amount" | "currency" | "category" | "note" | "confirm"; amount?: number; category?: Category; note?: string; cur?: string }
   | { flow: "airtime"; step: "network" | "phone" | "amount" | "confirm"; serviceID?: string; phone?: string; amount?: number }
   | { flow: "electricity"; step: "disco" | "meter" | "amount" | "confirm"; serviceID?: string; meter?: string; amount?: number };
 
@@ -44,11 +44,13 @@ const amountIn = (t: string) => {
   return m ? Math.round(Number(m[1]) * (m[2] ? 1000 : 1) * 100) / 100 : null;
 };
 
-export function staffMenu(owed: number, returnUrl?: string, bills = false, cur = "cNGN") {
+export function staffMenu(owed: number, returnUrl?: string, bills = false, cur = "cNGN", returnAllUrl?: string) {
   const kb = new InlineKeyboard().text("💵 Ask for money", "m:cash").text("🧾 Prove a spend", "m:rcpt").row();
   if (bills) kb.text("📱 Buy airtime", "m:air").text("💡 Pay for light", "m:elec").row();
   kb.text("📊 My limits", "m:lim");
   if (owed > 0 && returnUrl) kb.url(`↩️ Return ${money(cur, owed)}`, returnUrl);
+  // An open advance that wasn't needed after all goes back whole.
+  if (returnAllUrl) kb.row().url("↩️ Didn't use it? Return it all", returnAllUrl);
   return kb;
 }
 
@@ -79,6 +81,12 @@ export function installMenu(
     return ctx.reply(text, { reply_markup: kb });
   }
 
+  /** Is this member on a v2 team (where they can pick the currency per request)? */
+  const onTeam = (ctx: Context) => {
+    const s = h.staffOf(ctx);
+    if (!s) return false;
+    return (deps.db.prepare("SELECT version FROM businesses WHERE id = ?").get(s.business_id) as { version?: number }).version === 2;
+  };
   /** The member's payout currency (naira on v1 stores). */
   const curOf = (ctx: Context) => {
     const s = h.staffOf(ctx);
@@ -90,8 +98,14 @@ export function installMenu(
   async function step(ctx: Context, d: Draft) {
     set(ctx, d);
     if (d.flow === "cash") {
-      const cur = curOf(ctx);
-      if (d.step === "amount") return show(ctx, `💵 How much do you need, in ${currency(cur).name}? Tap one or type the amount.`, amountKb("cash", cur));
+      const cur = d.cur ?? curOf(ctx);
+      if (d.step === "currency")
+        return show(ctx, "💱 Which currency should this one be paid in?", cancelRow(grid(new InlineKeyboard(), Object.entries(CURRENCIES).map(([code, c]) => [`${c.prefix} ${c.name}${code === cur ? " ✓" : ""}`, `f:k:${code}`]), 2)));
+      if (d.step === "amount") {
+        const kb = amountKb("cash", cur);
+        if (onTeam(ctx)) kb.row().text(`💱 Pay this one in another currency`, "f:cur");
+        return show(ctx, `💵 How much do you need, in ${currency(cur).name}? Tap one or type the amount.`, kb);
+      }
       if (d.step === "category") return show(ctx, `${money(cur, d.amount!)}. What's it for?`, cancelRow(grid(new InlineKeyboard(), CATEGORIES.map((c) => [CAT_LABEL[c], `f:c:${c}`]), 2)));
       if (d.step === "note") return show(ctx, `${CAT_LABEL[d.category!]}: add a short note, e.g. "team lunch".`, cancelRow(new InlineKeyboard().text("Skip", "f:skip")));
       return show(ctx, `Please confirm:\n\n💵 ${money(cur, d.amount!)}\n${CAT_LABEL[d.category!]}${d.note ? `: ${d.note}` : ""}\n\nI'll send it to your wallet in ${currency(cur).name}.`, confirmKb());
@@ -137,7 +151,7 @@ export function installMenu(
     return show(ctx, "What do you need?", h.menuFor(s));
   });
 
-  bot.callbackQuery(/^f:(x|ok|amt|skip|a:[\d.]+|c:\w+|n:[\w-]+|d:[\w-]+)$/, async (ctx) => {
+  bot.callbackQuery(/^f:(x|ok|amt|skip|cur|k:\w+|a:[\d.]+|c:\w+|n:[\w-]+|d:[\w-]+)$/, async (ctx) => {
     await ctx.answerCallbackQuery();
     const s = h.staffOf(ctx);
     const d = get(ctx);
@@ -148,6 +162,8 @@ export function installMenu(
       return show(ctx, d ? "Cancelled. Nothing was paid." : "That menu has expired.", h.menuFor(s));
     }
     if (v === "amt") return step(ctx, { ...d, step: "amount" } as Draft);
+    if (v === "cur" && d.flow === "cash") return step(ctx, { ...d, step: "currency" });
+    if (v.startsWith("k:") && d.flow === "cash" && CURRENCIES[v.slice(2)]) return step(ctx, { ...d, cur: v.slice(2), amount: undefined, step: "amount" });
     if (v.startsWith("a:")) {
       const amount = Number(v.slice(2));
       return step(ctx, d.flow === "cash" ? { ...d, amount, step: d.category ? "confirm" : "category" } : ({ ...d, amount, step: "confirm" } as Draft));
@@ -163,7 +179,7 @@ export function installMenu(
       let out: Outcome;
       try {
         out = d.flow === "cash"
-          ? await ask(deps, s.id, `${d.amount} ${d.note || d.category}`, d.category)
+          ? await ask(deps, s.id, `${d.amount} ${d.note || d.category}`, d.category, d.cur)
           : await askBill(deps, s.id, billOf(d)!);
       } catch (e: any) {
         // Never leave the staff member with a silent chat: say it failed, keep the details in the log.

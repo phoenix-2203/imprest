@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { decodeFunctionData, type Hex } from "viem";
 import { openDb, now } from "../src/db.js";
+import { owedByCurrency, changeOwed } from "../src/onchain.js";
 import { ask, askBill, decide, retire, submitReceipt, decideReceipt, plainReason, retireWithTx, type Deps } from "../src/engine.js";
 import { policyAbi, teamAbi, TEXTILE_REACTOR } from "../src/chain.js";
 import type { Call } from "../src/textile.js";
@@ -168,7 +169,7 @@ test("retire with a cNGN transaction: onchain proof, used once", async () => {
   assert.equal(again.ok, false);
 });
 
-test("a tx that pays the store back (not a vendor) can't retire", async () => {
+test("sending only part of the advance back (nothing spent) isn't proof: it can't retire", async () => {
   const { deps } = world();
   deps.readTransfers = async () => ({ ok: true, time: Math.floor(Date.now() / 1000) + 5, transfers: [{ from: "0x00000000000000000000000000000000000000a1", to: "0x00000000000000000000000000000000000000b1", amount: 1800 }] });
   await ask(deps, 1, "2000 diesel");
@@ -272,4 +273,117 @@ test("the indicative rate still works when Textile refuses for funds (it says wh
   const d = { quoteFor: async () => { throw new Error('Textile 400: {"code":"invalid_request","details":{"reason":"insufficient_funds","required":"17820000"}}'); } } as any;
   const r = await indicativeRate(d, "0x0000000000000000000000000000000000000001", "wBRL");
   assert.ok(r != null && Math.abs(r - 100 / 17.82) < 1e-9);
+});
+
+// ---------------------------------------------------------------- per-request currency (#5)
+
+/** A v2 team whose member is paid in naira by default; quotes price ₦1,450 at $1. */
+function team(opts: { maxOpen?: number } = {}) {
+  const w = world();
+  const { deps } = w;
+  deps.db.prepare("UPDATE businesses SET version = 2, approval_over = 50").run();
+  deps.db.prepare("UPDATE staff SET currency = 'cNGN'").run();
+  deps.readLimits = async () => ({ active: true, openAdvances: 0, maxOpen: opts.maxOpen ?? 3, perRequestUnits: N(50), dailyLeft: N(100), floatLeft: N(200) });
+  const quoted: { token: string; buy: bigint }[] = [];
+  deps.quoteFor = async (_t, token, buy) => (quoted.push({ token, buy }), { rfqId: "r", claimToken: "c", takerPays: N(5), buyAmount: buy, rateRay: 0n, expiresAt: Date.now() + 30000, reactor: TEXTILE_REACTOR, swap: { to: TEXTILE_REACTOR, data: "0xabcd", value: 0n } });
+  return { ...w, quoted };
+}
+
+test("v2: a member can pick another currency for one request; their own stays the default", async () => {
+  const { deps, batches, quoted } = team();
+  const usd = await ask(deps, 1, "20 claude subscription", undefined, "USDT");
+  assert.equal(usd.request?.status, "paid");
+  assert.equal(usd.request?.currency, "USDT");
+  assert.equal(quoted.length, 0); // USD₮ is paid straight from the float
+  assert.equal((decodeFunctionData({ abi: teamAbi, data: batches[0][0].data }).args as any)[2], "0x48065fbBE25f71C9282ddf5e1cD6D6A887483D5e");
+  const ngn = await ask(deps, 1, "5000 team lunch");
+  assert.equal(ngn.request?.currency, "cNGN");
+  assert.equal(quoted[0].buy, 5_000_000_000n);
+  const brl = await ask(deps, 1, "50 design assets", undefined, "wBRL");
+  assert.equal(brl.request?.currency, "wBRL");
+  assert.equal(quoted[1].token, "0xD76f5Faf6888e24D9F04Bf92a0c8B921FE4390e0");
+  assert.equal(quoted[1].buy, 50n * 10n ** 18n);
+});
+
+test("v2: a currency typed in the request is used ($20 from a naira member is dollars, not ₦20)", async () => {
+  const { deps } = team();
+  const out = await ask(deps, 1, "$20 claude subscription");
+  assert.equal(out.request?.currency, "USDT");
+  assert.equal(out.request?.amount, 20);
+  assert.equal(out.request?.purpose, "claude subscription");
+  const r = await ask(deps, 1, "R$50 lunch");
+  assert.equal(r.request?.currency, "wBRL");
+  // v1 stores stay in naira whatever is typed
+  deps.db.prepare("UPDATE businesses SET version = 1").run();
+  deps.readLimits = async () => ({ active: true, openAdvances: 0, maxOpen: 3, perRequestUnits: N(20000), dailyLeft: N(30000), floatLeft: N(100000) });
+  const v1 = await ask(deps, 1, "$2000 diesel");
+  assert.equal(v1.request?.currency ?? null, null);
+});
+
+test("v2: change is owed in the currency of the advance it came from", async () => {
+  const { deps } = team();
+  const a = await ask(deps, 1, "20 hosting", undefined, "USDT");
+  await retire(deps, 1, new Uint8Array([1]), 18.5, "", a.request!.id);
+  const b = await ask(deps, 1, "5000 lunch");
+  await retire(deps, 1, new Uint8Array([2]), 4000, "", b.request!.id);
+  assert.deepEqual(owedByCurrency(deps.db, 1), [
+    { currency: "cNGN", amount: 1000 },
+    { currency: "USDT", amount: 1.5 },
+  ]);
+  assert.equal(changeOwed(deps.db, 1, "USDT"), 1.5);
+  assert.equal(changeOwed(deps.db, 1), 1000);
+});
+
+// ---------------------------------------------------------------- returning an advance (#2)
+
+test("v2: sending the whole advance back closes it as returned, clears it, and swaps it back to USD₮", async () => {
+  const { deps } = team();
+  const staffW = "0x00000000000000000000000000000000000000a1", teamW = "0x00000000000000000000000000000000000000b1";
+  let swept = 0;
+  deps.sweep = async () => void swept++;
+  const a = await ask(deps, 1, "5000 subscription");
+  deps.readTransfers = async () => ({ ok: true, time: Math.floor(Date.now() / 1000) + 5, transfers: [{ from: staffW, to: teamW, amount: 5000, logIndex: 7 }] });
+  const out = await retireWithTx(deps, 1, ("0x" + "56".repeat(32)) as any);
+  assert.equal(out.ok, true);
+  assert.match(out.message, /Returned in full/);
+  assert.equal(out.request?.status, "retired");
+  assert.equal(out.request?.receipt_amount, 0);
+  assert.equal(JSON.parse(out.request!.receipt_reading!).kind, "returned");
+  assert.deepEqual(owedByCurrency(deps.db, 1), []); // the return settles the change of exactly the full advance
+  assert.equal(swept, 1);
+  // retire(id, 0, proof) on the team contract
+  assert.equal(a.request!.id, out.request!.id);
+  // the public log says what happened
+  const log = deps.db.prepare("SELECT detail FROM txlog WHERE kind = 'retire'").get() as { detail: string };
+  assert.match(log.detail, /returned in full/);
+  // the same return can't close another advance
+  await ask(deps, 1, "5000 subscription again");
+  assert.equal((await retireWithTx(deps, 1, ("0x" + "56".repeat(32)) as any)).ok, false);
+});
+
+test("v2: a USD₮ advance returned in full isn't swapped (it's already dollars)", async () => {
+  const { deps } = team();
+  let swept = 0;
+  deps.sweep = async () => void swept++;
+  await ask(deps, 1, "20 tickets", undefined, "USDT");
+  deps.readTransfers = async () => ({ ok: true, time: Math.floor(Date.now() / 1000) + 5, transfers: [{ from: "0x00000000000000000000000000000000000000a1", to: "0x00000000000000000000000000000000000000b1", amount: 20, logIndex: 1 }] });
+  const out = await retireWithTx(deps, 1, ("0x" + "57".repeat(32)) as any);
+  assert.equal(out.ok, true);
+  assert.equal(swept, 0);
+});
+
+test("v2: paying a vendor and sending the rest back in one transaction retires with no change owed", async () => {
+  const { deps } = team();
+  deps.sweep = async () => {};
+  await ask(deps, 1, "5000 supplies");
+  const staffW = "0x00000000000000000000000000000000000000a1";
+  deps.readTransfers = async () => ({ ok: true, time: Math.floor(Date.now() / 1000) + 5, transfers: [
+    { from: staffW, to: "0x00000000000000000000000000000000000000ee", amount: 3500, logIndex: 1 },
+    { from: staffW, to: "0x00000000000000000000000000000000000000b1", amount: 1500, logIndex: 2 },
+  ] });
+  const out = await retireWithTx(deps, 1, ("0x" + "58".repeat(32)) as any);
+  assert.equal(out.ok, true);
+  assert.equal(out.request?.receipt_amount, 3500);
+  assert.match(out.message, /3,500 spent and ₦1,500 sent back/);
+  assert.deepEqual(owedByCurrency(deps.db, 1), []);
 });

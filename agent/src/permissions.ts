@@ -1,5 +1,6 @@
 import type { Address } from "viem";
 import { TEXTILE_REACTOR, TOKENS } from "./chain.js";
+import { CURRENCIES, units } from "./currencies.js";
 
 /**
  * The agent's whole authority over a business's float, as an Altana session.
@@ -29,9 +30,19 @@ export const SESSION_DAYS = 30;
  * the team contract measures what that cost between `mark` and `advance`.
  *  - USD₮ approve + the Textile reactor: buy the member's currency, capped per day in USD₮.
  *  - ImprestTeam.mark / advance / retire: who, how much and in what is the contract's job.
+ *  - Each payout currency's approve (returns): money a member sends back is sold for USD₮ on Textile.
+ *    Capped per day at the USD₮ cap converted at today's rate (`perUsd`); the wallet revokes every
+ *    approval at the end of the batch and counts the real balance drop against the cap.
  *  - Nothing else: not setMember, not transfers.
  */
-export function teamPermissions(team: Address, usdtPerDay: number) {
+export function teamPermissions(team: Address, usdtPerDay: number, perUsd: Record<string, number | null | undefined> = {}) {
+  const local = Object.entries(CURRENCIES)
+    .filter(([code]) => code !== "USDT")
+    .flatMap(([code, c]) => {
+      const rate = perUsd[code];
+      if (!rate || !(rate > 0)) return [];
+      return [{ token: c.address, limit: units(code, Math.floor(usdtPerDay * rate)) }];
+    });
   return {
     calls: [
       { to: TOKENS.USDT, signature: "approve(address,uint256)" },
@@ -39,7 +50,11 @@ export function teamPermissions(team: Address, usdtPerDay: number) {
       { to: team, signature: "mark(address)" },
       { to: team, signature: "advance(bytes32,address,address,uint128,uint128,bytes32)" },
       { to: team, signature: "retire(bytes32,uint128,bytes32)" },
+      ...local.map((l) => ({ to: l.token, signature: "approve(address,uint256)" })),
     ],
-    spend: [{ token: TOKENS.USDT, limit: BigInt(Math.round(usdtPerDay * 1_000_000)), period: "day" as const }],
+    spend: [
+      { token: TOKENS.USDT, limit: BigInt(Math.round(usdtPerDay * 1_000_000)), period: "day" as const },
+      ...local.map((l) => ({ token: l.token, limit: l.limit, period: "day" as const })),
+    ],
   };
 }

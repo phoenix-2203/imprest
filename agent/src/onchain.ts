@@ -2,11 +2,31 @@ import { decodeEventLog, parseAbi, type Address, type Hex } from "viem";
 import type { DatabaseSync } from "node:sqlite";
 import { publicClient, TOKENS } from "./chain.js";
 import { now, type Business, type Staff } from "./db.js";
-import { currency, memberCur } from "./currencies.js";
+import { CURRENCIES, currency, memberCur } from "./currencies.js";
 
 const transferAbi = parseAbi(["event Transfer(address indexed from, address indexed to, uint256 value)"]);
 
 export type Transfer = { from: Address; to: Address; amount: number; logIndex: number };
+
+/** Transfers of several payout currencies in one transaction, reading the receipt once. */
+export async function transfersByCurrency(hash: Hex, codes: string[]): Promise<{ byCurrency: Map<string, Transfer[]>; time: number; ok: boolean }> {
+  const receipt = await publicClient.getTransactionReceipt({ hash });
+  const block = await publicClient.getBlock({ blockNumber: receipt.blockNumber });
+  const byCurrency = new Map<string, Transfer[]>();
+  for (const code of codes) {
+    const c = currency(code);
+    const list: Transfer[] = [];
+    for (const log of receipt.logs) {
+      if (log.address.toLowerCase() !== c.address.toLowerCase()) continue;
+      try {
+        const ev = decodeEventLog({ abi: transferAbi, data: log.data, topics: log.topics });
+        list.push({ from: ev.args.from, to: ev.args.to, amount: Number(ev.args.value) / 10 ** c.decimals, logIndex: log.logIndex });
+      } catch {}
+    }
+    if (list.length) byCurrency.set(code, list);
+  }
+  return { byCurrency, time: Number(block.timestamp), ok: receipt.status === "success" };
+}
 
 /** cNGN transfers inside one transaction, with the block time. */
 /** Transfers of one token in a transaction (cNGN by default), amounts in whole units. */
@@ -36,7 +56,7 @@ function ensureReturns(db: DatabaseSync) {
  * Change returned: cNGN sent from a staff wallet back to the store wallet. Scans new blocks since
  * the last scan and records each return once.
  */
-export async function scanChangeReturns(db: DatabaseSync, b: Business): Promise<{ staff: Staff; amount: number; hash: string }[]> {
+export async function scanChangeReturns(db: DatabaseSync, b: Business): Promise<{ staff: Staff; amount: number; hash: string; currency: string }[]> {
   ensureReturns(db);
   const staff = db.prepare("SELECT * FROM staff WHERE business_id = ?").all(b.id) as Staff[];
   if (!staff.length) return [];
@@ -46,13 +66,11 @@ export async function scanChangeReturns(db: DatabaseSync, b: Business): Promise<
   if (from > latest) return [];
   const to = from + 9000n < latest ? from + 9000n : latest;
   const v2 = b.version === 2;
-  // Each member returns change in the currency they were paid in: one scan per currency in use.
+  // Change comes back in the currency of the advance it's from, which on v2 can be any payout currency
+  // (members may pick one per request): scan each of them for every member; v1 stores are naira only.
   const byCur = new Map<string, Staff[]>();
-  for (const s of staff) {
-    const c = memberCur(b, s);
-    byCur.set(c, [...(byCur.get(c) ?? []), s]);
-  }
-  const found: { staff: Staff; amount: number; hash: string }[] = [];
+  for (const code of v2 ? Object.keys(CURRENCIES) : ["cNGN"]) byCur.set(code, staff);
+  const found: { staff: Staff; amount: number; hash: string; currency: string }[] = [];
   for (const [code, group] of byCur) {
     const c = currency(code);
     const logs = await publicClient.getLogs({
@@ -69,42 +87,68 @@ export async function scanChangeReturns(db: DatabaseSync, b: Business): Promise<
       const r = db
         .prepare("INSERT OR IGNORE INTO change_returns (hash, log_index, business_id, staff_id, amount, created_at, currency) VALUES (?, ?, ?, ?, ?, ?, ?)")
         .run(log.transactionHash, log.logIndex, b.id, s.id, amount, now(), v2 ? code : null);
-      if (r.changes) found.push({ staff: s, amount, hash: log.transactionHash });
+      if (r.changes) found.push({ staff: s, amount, hash: log.transactionHash, currency: code });
     }
   }
   db.prepare("INSERT INTO scan_state (business_id, last_block) VALUES (?, ?) ON CONFLICT (business_id) DO UPDATE SET last_block = excluded.last_block").run(b.id, Number(to));
   return found;
 }
 
-/** Change a staff member still owes: receipt change minus what they've sent back. */
-export function changeOwed(db: DatabaseSync, staffId: number): number {
+/**
+ * Change a member still owes, per currency: receipt change minus what they've sent back, in the currency
+ * of each advance. v1 stores count naira rows only (currency NULL); v2 teams count rows with a currency,
+ * so a team doesn't inherit naira change from its v1 days.
+ */
+export function owedByCurrency(db: DatabaseSync, staffId: number): { currency: string; amount: number }[] {
   ensureReturns(db);
-  const row = db.prepare("SELECT s.currency, b.version FROM staff s JOIN businesses b ON b.id = s.business_id WHERE s.id = ?").get(staffId) as { currency: string | null; version: number | null } | undefined;
-  if (!row) return 0;
-  // Only change in the member's current currency counts: a v2 team doesn't inherit naira change from its v1 days.
-  const v2 = row.version === 2;
-  const cur = v2 ? (row.currency ?? "USDT") : null;
-  const match = v2 ? "currency = ?" : "currency IS NULL";
-  const args = v2 ? [staffId, cur] : [staffId];
-  const due = (db.prepare(`SELECT COALESCE(SUM(amount - receipt_amount),0) AS d FROM requests WHERE staff_id = ? AND status = 'retired' AND ${match}`).get(...args) as { d: number }).d;
-  const back = (db.prepare(`SELECT COALESCE(SUM(amount),0) AS r FROM change_returns WHERE staff_id = ? AND ${match}`).get(...args) as { r: number }).r;
-  return Math.max(0, Math.round((due - back) * 100) / 100);
+  const row = db.prepare("SELECT b.version FROM staff s JOIN businesses b ON b.id = s.business_id WHERE s.id = ?").get(staffId) as { version: number | null } | undefined;
+  if (!row) return [];
+  if (row.version !== 2) {
+    const due = (db.prepare("SELECT COALESCE(SUM(amount - receipt_amount),0) AS d FROM requests WHERE staff_id = ? AND status = 'retired' AND currency IS NULL").get(staffId) as { d: number }).d;
+    const back = (db.prepare("SELECT COALESCE(SUM(amount),0) AS r FROM change_returns WHERE staff_id = ? AND currency IS NULL").get(staffId) as { r: number }).r;
+    const n = Math.max(0, Math.round((due - back) * 100) / 100);
+    return n > 0 ? [{ currency: "cNGN", amount: n }] : [];
+  }
+  const due = db.prepare("SELECT currency, COALESCE(SUM(amount - receipt_amount),0) AS d FROM requests WHERE staff_id = ? AND status = 'retired' AND currency IS NOT NULL GROUP BY currency").all(staffId) as { currency: string; d: number }[];
+  const back = new Map((db.prepare("SELECT currency, COALESCE(SUM(amount),0) AS r FROM change_returns WHERE staff_id = ? AND currency IS NOT NULL GROUP BY currency").all(staffId) as { currency: string; r: number }[]).map((x) => [x.currency, x.r]));
+  return due
+    .map((x) => ({ currency: x.currency, amount: Math.max(0, Math.round((x.d - (back.get(x.currency) ?? 0)) * 100) / 100) }))
+    .filter((x) => x.amount > 0)
+    .sort((a, b) => b.amount - a.amount);
+}
+
+/** The change a member owes first (largest), with its currency; null when they owe nothing. */
+export function owedNow(db: DatabaseSync, staffId: number): { currency: string; amount: number } | null {
+  return owedByCurrency(db, staffId)[0] ?? null;
+}
+
+/** How much change a member owes in one currency (default: whatever they owe first). */
+export function changeOwed(db: DatabaseSync, staffId: number, code?: string): number {
+  const all = owedByCurrency(db, staffId);
+  return (code ? all.find((x) => x.currency === code) : all[0])?.amount ?? 0;
+}
+
+/** Stores the transfers in `hash` from the member to the team wallet as change returned; each log once. */
+export function recordReturns(db: DatabaseSync, b: Business, s: Staff, hash: string, transfers: { from: string; to: string; amount: number; logIndex?: number }[], code: string | null): number {
+  ensureReturns(db);
+  let total = 0;
+  transfers.forEach((t, i) => {
+    if (t.from.toLowerCase() !== s.wallet.toLowerCase() || t.to.toLowerCase() !== b.wallet.toLowerCase()) return;
+    const r = db
+      .prepare("INSERT OR IGNORE INTO change_returns (hash, log_index, business_id, staff_id, amount, created_at, currency) VALUES (?, ?, ?, ?, ?, ?, ?)")
+      .run(hash, t.logIndex ?? i, b.id, s.id, t.amount, now(), code);
+    if (r.changes) total += t.amount;
+  });
+  return total;
 }
 
 /** Records a change return straight from its transaction hash (the staff page calls this right after sending). */
 export async function recordReturnTx(db: DatabaseSync, b: Business, s: Staff, hash: Hex): Promise<number> {
   ensureReturns(db);
-  const code = memberCur(b, s);
-  const c = currency(code);
-  const { transfers, ok } = await cngnTransfersIn(hash, c.address, c.decimals);
-  if (!ok) return 0;
+  const v2 = b.version === 2;
   let total = 0;
-  for (const t of transfers) {
-    if (t.from.toLowerCase() !== s.wallet.toLowerCase() || t.to.toLowerCase() !== b.wallet.toLowerCase()) continue;
-    const r = db
-      .prepare("INSERT OR IGNORE INTO change_returns (hash, log_index, business_id, staff_id, amount, created_at, currency) VALUES (?, ?, ?, ?, ?, ?, ?)")
-      .run(hash, t.logIndex, b.id, s.id, t.amount, now(), b.version === 2 ? code : null);
-    if (r.changes) total += t.amount;
-  }
+  const { byCurrency, ok } = await transfersByCurrency(hash, v2 ? Object.keys(CURRENCIES) : ["cNGN"]);
+  if (!ok) return 0;
+  for (const [code, transfers] of byCurrency) total += recordReturns(db, b, s, hash, transfers, v2 ? code : null);
   return total;
 }

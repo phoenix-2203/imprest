@@ -5,7 +5,9 @@ import type { Address } from "viem";
 import { config } from "./config.js";
 import { erc20Abi, fromUnits, publicClient, TOKENS } from "./chain.js";
 import { ask, indicativeRate, decide, submitReceipt, decideReceipt, getRequest, retireWithTx, type Deps, type Outcome } from "./engine.js";
-import { changeOwed, scanChangeReturns } from "./onchain.js";
+import { owedNow, owedByCurrency, scanChangeReturns } from "./onchain.js";
+import { sweep } from "./sweep.js";
+import { liveSweepDeps } from "./live.js";
 import { InputFile } from "grammy";
 import { fmt } from "./rules.js";
 import { installMenu, staffMenu } from "./menu.js";
@@ -44,6 +46,12 @@ export function makeBot(deps: Deps): Bot & { hooks: BotHooks } {
     if (!b.owner_tg_id) return;
     await bot.api.sendMessage(b.owner_tg_id, text, { reply_markup: keyboard, link_preview_options: { is_disabled: true } }).catch(() => {});
   }
+
+  // Returned money goes back to USD₮: the engine calls this after a return, the tick every few minutes.
+  const sweepDeps = { ...liveSweepDeps(db), tellOwner: (b: Business, text: string) => tellOwner(b, text) };
+  deps.sweep = async (b: Business) => {
+    await sweep(sweepDeps, b).catch((e) => console.error(`[sweep] ${b.name}:`, String(e?.message ?? e).slice(0, 200)));
+  };
 
   // Warn the owner before the float runs dry, at most twice a day per store.
   const lastWarned = new Map<number, number>();
@@ -98,7 +106,12 @@ export function makeBot(deps: Deps): Bot & { hooks: BotHooks } {
     } else if (r.status === "retired") {
       // Every receipt reaches the owner's eyes, not just the doubtful ones.
       const change = r.amount - (r.receipt_amount ?? 0);
-      const text = `${s.name} retired ${reqMoney(r, r.amount)} with a receipt for ${reqMoney(r, r.receipt_amount ?? 0)}${change > 0 ? `; ${reqMoney(r, change)} change to come back` : ""}.\n${tx(r.retire_tx)}`;
+      const reading = JSON.parse(r.receipt_reading ?? "{}") as { kind?: string; returned?: number };
+      const back = reading.returned ?? 0;
+      const text =
+        reading.kind === "returned"
+          ? `${s.name} returned the whole ${reqMoney(r, r.amount)} (${r.purpose}) to the team wallet; the advance is closed.${r.currency && r.currency !== "USDT" ? " It's being swapped back to USD₮." : ""}\n${tx(r.retire_tx)}`
+          : `${s.name} retired ${reqMoney(r, r.amount)} with a receipt for ${reqMoney(r, r.receipt_amount ?? 0)}${back > 0 ? `; ${reqMoney(r, back)} sent back with it` : change > 0 ? `; ${reqMoney(r, change)} change to come back` : ""}.\n${tx(r.retire_tx)}`;
       if (b.owner_tg_id && r.receipt_path && existsSync(r.receipt_path)) {
         await bot.api.sendPhoto(b.owner_tg_id, new InputFile(readFileSync(r.receipt_path)), { caption: text }).catch(() => tellOwner(b, text));
       } else await tellOwner(b, text);
@@ -143,7 +156,13 @@ export function makeBot(deps: Deps): Bot & { hooks: BotHooks } {
     return `📊 Today you can still draw ${m(fromUnits(l.dailyLeft))} (up to ${m(fromUnits(l.perRequestUnits))} at a time). Open advances: ${l.openAdvances} of ${l.maxOpen}.${paidIn}`;
   }
   const returnUrl = (s: Staff) => (config.publicUrl.startsWith("https://") ? `${config.publicUrl}/staff.html#${s.invite_token}&return=1` : undefined);
-  const menuFor = (s: Staff) => staffMenu(changeOwed(db, s.id), returnUrl(s), config.bills, memberCur(business(s.business_id), s));
+  /** The member page with "send the whole advance back" open. */
+  const returnAllUrl = (s: Staff) => (config.publicUrl.startsWith("https://") ? `${config.publicUrl}/staff.html#${s.invite_token}&returnall=1` : undefined);
+  const menuFor = (s: Staff) => {
+    const o = owedNow(db, s.id);
+    const open = db.prepare("SELECT 1 FROM requests WHERE staff_id = ? AND status = 'paid'").get(s.id);
+    return staffMenu(o?.amount ?? 0, returnUrl(s), config.bills, o?.currency ?? memberCur(business(s.business_id), s), open ? returnAllUrl(s) : undefined);
+  };
   const handleText = installMenu(bot, deps, { staffOf, menuFor, limitsText, after: (r, out) => afterOutcome(r, out), txLink: tx, bills: config.bills });
 
   bot.command("limits", async (ctx) => {
@@ -252,10 +271,10 @@ export function makeBot(deps: Deps): Bot & { hooks: BotHooks } {
   async function doReceipt(ctx: Context, s: Staff, saved: { file: string; bytes: Uint8Array }, claimed: number | null) {
     await ctx.replyWithChatAction("typing");
     const out = await submitReceipt(deps, s.id, saved.bytes, saved.file, claimed);
-    const owedNow = out.request?.status === "retired" ? changeOwed(db, s.id) : 0;
+    const o = out.request?.status === "retired" ? owedNow(db, s.id) : null;
     await ctx.reply(out.message + (out.request?.retire_tx && out.request.status === "retired" ? `\n${tx(out.request.retire_tx)}` : ""), {
       link_preview_options: { is_disabled: true },
-      reply_markup: returnButton(s.invite_token, owedNow, memberCur(business(s.business_id), s)),
+      reply_markup: returnButton(s.invite_token, o?.amount ?? 0, o?.currency ?? memberCur(business(s.business_id), s)),
     });
     await afterOutcome(out.request, out);
   }
@@ -272,10 +291,10 @@ export function makeBot(deps: Deps): Bot & { hooks: BotHooks } {
     const held = p.reading ? { ...deps, readReceipt: async () => p.reading } : deps;
     await ctx.replyWithChatAction("typing").catch(() => {});
     const out = await submitReceipt(held, p.s.id, p.saved.bytes, p.saved.file, claimed);
-    const owedNow = out.request?.status === "retired" ? changeOwed(db, p.s.id) : 0;
+    const o = out.request?.status === "retired" ? owedNow(db, p.s.id) : null;
     await ctx.reply(out.message + (out.request?.retire_tx && out.request.status === "retired" ? `\n${tx(out.request.retire_tx)}` : ""), {
       link_preview_options: { is_disabled: true },
-      reply_markup: returnButton(p.s.invite_token, owedNow, memberCur(business(p.s.business_id), p.s)),
+      reply_markup: returnButton(p.s.invite_token, o?.amount ?? 0, o?.currency ?? memberCur(business(p.s.business_id), p.s)),
     });
     await afterOutcome(out.request, out);
   };
@@ -332,10 +351,11 @@ export function makeBot(deps: Deps): Bot & { hooks: BotHooks } {
       return afterOutcome(out.request, out);
     }
     if (await handleText(ctx, s, ctx.message.text)) return;
-    const owed = changeOwed(db, s.id);
-    if (owed > 0) {
+    const o = owedNow(db, s.id);
+    const owed = o?.amount ?? 0;
+    if (o && owed > 0) {
       const b = business(s.business_id);
-      const cur = memberCur(b, s);
+      const cur = o.currency;
       await ctx.reply(`Reminder: you still owe ${money(cur, owed)} change. Tap below to send it back, or send ${currency(cur).name} to ${b.wallet} and I'll mark it returned.`, {
         reply_markup: returnButton(s.invite_token, owed, cur),
       });
@@ -362,11 +382,25 @@ export function makeBot(deps: Deps): Bot & { hooks: BotHooks } {
     const live = db.prepare("SELECT * FROM businesses WHERE policy IS NOT NULL").all() as Business[];
     for (const b of live) {
       try {
-        for (const r of await scanChangeReturns(db, b)) {
-          const cur = memberCur(b, r.staff);
-          await tellOwner(b, `${r.staff.name} returned ${money(cur, r.amount)} change to the float. Still owed: ${money(cur, changeOwed(db, r.staff.id))}.\n${tx(r.hash)}`);
-          if (r.staff.tg_id) await bot.api.sendMessage(r.staff.tg_id, `Got your ${money(cur, r.amount)} change back. Thanks.`).catch(() => {});
+        const returns = await scanChangeReturns(db, b);
+        for (const r of returns) {
+          // The whole open advance sent back (without the hash pasted): close it as returned in full.
+          const open = db.prepare("SELECT * FROM requests WHERE staff_id = ? AND status = 'paid' ORDER BY paid_at ASC LIMIT 1").get(r.staff.id) as PettyRequest | undefined;
+          if (open && (open.currency ?? "cNGN") === (b.version === 2 ? r.currency : "cNGN") && r.amount + 0.005 >= open.amount) {
+            const out = await retireWithTx(deps, r.staff.id, r.hash as `0x${string}`).catch(() => null);
+            if (out?.ok) {
+              if (r.staff.tg_id) await bot.api.sendMessage(r.staff.tg_id, out.message).catch(() => {});
+              await afterOutcome(out.request, out);
+              continue;
+            }
+          }
+          const cur = r.currency;
+          const left = owedByCurrency(db, r.staff.id).find((x) => x.currency === cur)?.amount ?? 0;
+          await tellOwner(b, `${r.staff.name} sent ${money(cur, r.amount)} back to the float. Still owed: ${money(cur, left)}.\n${tx(r.hash)}`);
+          if (r.staff.tg_id) await bot.api.sendMessage(r.staff.tg_id, `Got your ${money(cur, r.amount)} back. Thanks.`).catch(() => {});
         }
+        // Anything returned in a payout currency goes back to USD₮ (or the owner is told how).
+        if (b.version === 2) await deps.sweep?.(b);
       } catch (e: any) {
         console.error(`[change scan] ${b.name}:`, String(e?.shortMessage ?? e?.message ?? e).slice(0, 160));
       }
@@ -400,7 +434,7 @@ export function makeBot(deps: Deps): Bot & { hooks: BotHooks } {
       const retired = db.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(${v2 ? "usd_cost * receipt_amount / amount" : "receipt_amount"}),0) AS t FROM requests WHERE business_id = ? AND retired_at >= ? ${only}`).get(b.id, since) as { n: number; t: number };
       const open = db.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(${col}),0) AS t FROM requests WHERE business_id = ? AND status IN ('paid','review') ${only}`).get(b.id) as { n: number; t: number };
       const staff = db.prepare("SELECT * FROM staff WHERE business_id = ? AND active = 1").all(b.id) as Staff[];
-      const owed = staff.map((x) => ({ name: x.name, owed: changeOwed(db, x.id), cur: memberCur(b, x) })).filter((x) => x.owed > 0);
+      const owed = staff.flatMap((x) => owedByCurrency(db, x.id).map((o) => ({ name: x.name, owed: o.amount, cur: o.currency })));
       const m = (n: number) => limitMoney(b, n);
       const month = new Date().toISOString().slice(0, 7);
       await tellOwner(

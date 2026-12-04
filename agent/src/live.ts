@@ -7,6 +7,7 @@ import { payX402 } from "./x402pay.js";
 import { billUrl, parseBillReceipt } from "./bills.js";
 import { requestQuote, reportSwap } from "./textile.js";
 import type { Deps } from "./engine.js";
+import type { SweepDeps } from "./sweep.js";
 import { readReceipt } from "./receipt.js";
 import { confirmOnchain } from "./x402.js";
 import { cngnTransfersIn } from "./onchain.js";
@@ -57,5 +58,17 @@ export function liveDeps(db: DatabaseSync): Deps {
       return parseBillReceipt(body);
     },
     run: (business, calls) => runAsAgent(loadSession(business.wallet, business.session_json!), calls),
+  };
+}
+
+/** What the swap-back sweep needs, wired to Celo, Textile and Altana (the bot adds owner messages). */
+export function liveSweepDeps(db: DatabaseSync): SweepDeps {
+  return {
+    db,
+    balanceOf: (token, wallet) => publicClient.readContract({ address: token, abi: erc20Abi, functionName: "balanceOf", args: [wallet] }),
+    quoteSell: (taker, token, sellUnits) => requestQuote({ apiKey: config.textileApiKey(), taker, sellToken: token, buyToken: TOKENS.USDT, sellAmount: sellUnits }),
+    run: (business, calls) => runAsAgent(loadSession(business.wallet, business.session_json!), calls),
+    reportSwap: (q, tx: Hex) => reportSwap(config.textileApiKey(), q.rfqId, tx),
+    publicUrl: config.publicUrl,
   };
 }

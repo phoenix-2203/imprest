@@ -24,7 +24,7 @@ type Fetch = typeof fetch;
  * signed proof, which a smart wallet can't give for an off-chain check.
  */
 export async function requestQuote(
-  opts: { apiKey: string; taker: Address; sellToken: Address; buyToken: Address; buyAmount: bigint },
+  opts: { apiKey: string; taker: Address; sellToken: Address; buyToken: Address } & ({ buyAmount: bigint; sellAmount?: never } | { sellAmount: bigint; buyAmount?: never }),
   f: Fetch = fetch,
 ): Promise<FirmQuote> {
   const res = await f(`${API}/rfq/request`, {
@@ -34,7 +34,8 @@ export async function requestQuote(
       chainId: 42220,
       sellToken: opts.sellToken,
       buyToken: opts.buyToken,
-      buyAmount: opts.buyAmount.toString(),
+      // Exact output (pay a member exactly this much) or exact input (sell exactly what came back).
+      ...(opts.sellAmount != null ? { sellAmount: opts.sellAmount.toString() } : { buyAmount: opts.buyAmount!.toString() }),
       taker: opts.taker,
     }),
     signal: AbortSignal.timeout(75_000),

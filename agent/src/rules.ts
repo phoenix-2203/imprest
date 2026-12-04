@@ -21,7 +21,7 @@ export type ParsedRequest = { amount: number; purpose: string; category: Categor
 export function parseRequest(text: string): ParsedRequest | null {
   // Currency signs and names in any of the payout currencies: "R$120", "$20", "Rp 50000", "8000 naira".
   const cleaned = text
-    .replace(/(?:COL\$|AR\$|MX\$|R\$|US\$|\$|₦)|\bRp(?=\s?\d)|,/gi, "")
+    .replace(/(?:COL\$|AR\$|MX\$|R\$|US\$|\$|₦|₮)|\bRp(?=\s?\d)|,/gi, "")
     .replace(/\b(?:naira|ngn|cngn|usd|usdt|dollars?|reais|real|brl|wbrl|rupiah|idr|idrx|pesos?|mxn|wmxn|ars|wars|cop|wcop)\b/gi, "")
     .trim();
   const m = cleaned.match(/(\d+(?:\.\d+)?)\s*(k)?\b/i);

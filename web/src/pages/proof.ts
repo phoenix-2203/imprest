@@ -46,6 +46,7 @@ const amountOf = (t: ProofTx) => {
 };
 const what = (t: ProofTx) => {
   if (t.kind === "disburse") return (t.detail ?? "").replace(AMOUNT_RE, "").trim();
+  if (t.kind === "retire" && /returned in full/.test(t.detail ?? "")) return "advance not needed: returned in full to the team";
   if (t.kind === "retire") return `proof for ${(t.detail ?? "").replace(AMOUNT_RE, "").replace(/^\s*of\s*/, "an advance of ")}`;
   if (t.kind === "convert") return "float top-up for a payout";
   if (t.kind === "revoke") return "agent key revoked by the owner";

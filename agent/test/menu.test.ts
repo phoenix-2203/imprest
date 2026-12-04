@@ -31,7 +31,7 @@ function harness() {
   const chat = { id: 42, type: "private" as const, first_name: "T" };
   const tap = (data: string) => bot.handleUpdate({ update_id: ++u, callback_query: { id: String(u), from, chat_instance: "c", data, message: { message_id: 1, date: 0, chat, text: "m" } } } as any);
   const type = (text: string) => bot.handleUpdate({ update_id: ++u, message: { message_id: u, date: 0, chat, from, text } } as any);
-  return { tap, type, sent, bills, last: () => sent[sent.length - 1] };
+  return { tap, type, sent, bills, db, deps, last: () => sent[sent.length - 1] };
 }
 
 test("electricity by taps and typing, then a confirmation before paying", async () => {
@@ -73,4 +73,47 @@ test("with bills switched off, the menu has no bill buttons and typed bills are 
   const off = JSON.stringify(staffMenu(0));
   assert.doesNotMatch(off, /m:air|m:elec/);
   assert.match(JSON.stringify(staffMenu(0, undefined, true)), /m:air/);
+});
+
+test("v2 Telegram: a member switches currency for one request; the confirmation and payout use it", async () => {
+  const h = harness();
+  h.db.prepare("UPDATE businesses SET version = 2, approval_over = 50").run();
+  h.db.prepare("UPDATE staff SET currency = 'cNGN'").run();
+  const paid: string[] = [];
+  Object.assign(h.deps, {
+    readLimits: async () => ({ active: true, openAdvances: 0, maxOpen: 1, perRequestUnits: N(50), dailyLeft: N(100), floatLeft: N(200) }),
+    quoteFor: async () => { throw new Error("USD₮ needs no quote"); },
+    run: async (_b: any, calls: any[]) => (paid.push(calls[0].data), "0x" + "11".repeat(32)),
+  });
+  await h.tap("m:cash");
+  assert.match(h.last().text, /in cNGN/);
+  assert.ok(h.last().buttons.includes("f:cur"));
+  await h.tap("f:cur");
+  assert.ok(h.last().buttons.includes("f:k:USDT"));
+  await h.tap("f:k:USDT");
+  assert.match(h.last().text, /How much do you need, in USD₮/);
+  assert.ok(h.last().buttons.includes("f:a:20")); // dollar presets now
+  await h.tap("f:a:20");
+  await h.tap("f:c:utilities");
+  await h.type("claude subscription");
+  assert.match(h.last().text, /Please confirm:[\s\S]*\$20[\s\S]*in USD₮/);
+  await h.tap("f:ok");
+  assert.equal(paid.length, 1);
+  const r = h.db.prepare("SELECT currency, amount, status FROM requests").get() as any;
+  assert.deepEqual({ ...r }, { currency: "USDT", amount: 20, status: "paid" });
+  // the next request starts from their own currency again
+  await h.tap("m:cash");
+  assert.match(h.last().text, /in cNGN/);
+});
+
+test("v1 stores don't offer a currency switch", async () => {
+  const h = harness();
+  await h.tap("m:cash");
+  assert.ok(!h.last().buttons.includes("f:cur"));
+});
+
+test("an open advance adds a 'return it all' link to the menu", () => {
+  const kb = staffMenu(0, undefined, false, "cNGN", "https://x/staff.html#inv&returnall=1");
+  const urls = kb.inline_keyboard.flat().map((b: any) => b.url).filter(Boolean);
+  assert.deepEqual(urls, ["https://x/staff.html#inv&returnall=1"]);
 });

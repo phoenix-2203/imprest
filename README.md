@@ -37,11 +37,13 @@ Owner (web / Telegram)        approve big requests · check doubtful receipts ·
 | Piece | What it does |
 |---|---|
 | **Team wallet (Altana)** | The float, in USD₮. Created with a passkey in the browser; the owner holds the only admin key. Listed on ERC-8004 as agent #10224. |
-| **Agent key (Altana session)** | A key the owner grants for 7, 30 or 90 days. It may only approve USD₮, swap on the Textile reactor (capped per day in USD₮), and call `mark` / `advance` / `retire` on the team contract. Not `setMember`, not token transfers. Revoked in one transaction; a fresh key is issued after a revoke. |
+| **Agent key (Altana session)** | A key the owner grants for 7, 30 or 90 days. It may only approve USD₮, swap on the Textile reactor (capped per day in USD₮), and call `mark` / `advance` / `retire` on the team contract. Keys granted now may also approve each payout currency to Textile, to sell money members send back, each capped per day at the USD₮ cap converted at the day's rate (the wallet revokes every approval at the end of the batch and counts the real balance drop). Not `setMember`, not token transfers. Revoked in one transaction; a fresh key is issued after a revoke. |
 | **`ImprestTeam` (our contract)** | Who can be paid, in what, and how much: only members the owner registered, per-request and daily caps per member and a daily cap for the team, **all in dollars**, and **no new advance while one is still open**. For any currency but USD₮ it measures what the team wallet really spent between `mark` and `advance` (balance changes, in the same transaction), so the agent can't understate a payout, and tokens bought earlier can't be passed off as a free one. The contract never holds money. |
 | **Textile FX** | Firm RFQ quote for the exact amount the member asked for, with the team wallet as taker, so Textile sees the float's own dollars. One quote per request: the price the limits were checked on is the price paid. Refuses quotes from any reactor but Textile's. Seven payout currencies: USD₮, cNGN, IDRX, wBRL, wARS, wMXN, wCOP. |
+| **Paid in any currency, per request** | Each member has their own payout currency, and can pick another for one request (a dollar subscription from a naira member), on the web or in Telegram, or just type it: `$20 claude`, `R$50 lunch`. Limits stay in dollars; change is owed in the currency of the advance it came from. |
+| **Return it in full** | An advance that wasn't needed goes back whole: the member sends it to the team wallet (from any wallet, or pastes the hash) and it closes as *returned in full*, with the return as its proof. Returned local currency is swapped back to USD₮ on Textile straight away (Textile quotes it with an exact sell amount), by the agent where its key allows it, otherwise with one passkey tap on the owner page. Textile's ~$1 minimum: smaller amounts wait for the next return. |
 | **Proof of spend** | Best: the member pays the vendor from their own wallet and pastes the transaction hash; Imprest reads it on Celo (from their wallet, in the advance's currency, to someone outside the team, after the advance, not more than it, never used before). Or a receipt photo: OCR, then rules (amount, date, a shop and a reference; one receipt per advance). Anything doubtful goes to the owner. |
-| **Owner dashboard** | Float and today's spend against the team cap, a *Needs you* queue (approve requests, accept or reject receipts), members with their payout currency and dollar limits, agent key days left, one-tap revoke, ERC-8004 registration. |
+| **Owner dashboard** | Rename the team, float and today's spend against the team cap, a *Needs you* queue (approve requests, accept or reject receipts), members with their payout currency and dollar limits, agent key days left, one-tap revoke, ERC-8004 registration. |
 | **Member page** | Phone-first. Ask in their own currency with the live rate and a dollar check as they type, see the rule checks, prove the spend, return change from any wallet. |
 | **Receipts and records** | A printable receipt for every payout (amount, cost to the team, rate, proof, change, links to Celo), a PDF statement and a CSV of every payout so far, for the owner (whole team) and each member (their own), and a monthly spending book. |
 | **x402 on buy** | After every payout and retirement the agent pays $0.01 (USD₮) to Chainstack on buy to confirm the transaction independently of its own RPC. |
@@ -122,7 +124,13 @@ Open `/owner.html`, create the team wallet with a passkey, add USD₮ and a litt
 
 ## Roadmap
 
-- Cash-out to a local bank account as Textile's ramps reach Celo.
+Deliberately left out of the hackathon build, each needing a decision a team owner should make, not a default:
+
+- **Personal advances** (salary advance, recovered from the member's next payout): blocked from new spending until repaid, with an owner-only override signed with the passkey, time-limited, shown on the proof page and enforced in the team contract.
+- **Work claims** (pay for work done, after the fact): always owner-approved; the deliverable (a link, a file, a post) is the proof, or the owner's signed approval when there is none. Separate from expense advances.
+- **Tax and fee tolerance, and netting**: accept a receipt a little over the advance (VAT, card fees) within an owner-set band, reimbursed with the next advance; take unspent change off the next advance instead of chasing it; write off dust.
+- Cash-out to a local bank account as Textile's ramps reach Celo (Textile Ramp with Busha sells cNGN to a naira account today on BNB Chain and Base). Until then a member can take USD₮ on Celo to a Nigerian bank from MiniPay.
+- More dollar tokens for the float (USDC, USDGLO) once Textile quotes them on Celo; today its Celo corridors are USD₮ only.
 - More payout currencies as Textile FX adds corridors; the float stays in dollars.
 - Bills paid straight to the biller over x402 (airtime, prepaid electricity): built and tested, switched off until the provider is back (`BILLS=on`).
 

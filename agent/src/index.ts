@@ -3,7 +3,7 @@ import { serveStatic } from "@hono/node-server/serve-static";
 import type { Address } from "viem";
 import { config } from "./config.js";
 import { openDb } from "./db.js";
-import { liveDeps } from "./live.js";
+import { liveDeps, liveSweepDeps } from "./live.js";
 import { makeBot } from "./bot.js";
 import { makeApi } from "./api.js";
 import { rotateSessionKey, sessionPublicKey } from "./altana.js";
@@ -21,6 +21,7 @@ const app = makeApi({
   sessionKey: (wallet) => sessionPublicKey(wallet),
   rotateKey: (wallet) => rotateSessionKey(wallet),
   hooks: bot.hooks,
+  ...(({ balanceOf, quoteSell, reportSwap }) => ({ balanceOf, quoteSell, reportSwap }))(liveSweepDeps(db)),
   teamOf: (wallet: Address) => publicClient.readContract({ address: config.teamFactory, abi: teamFactoryAbi, functionName: "teamOf", args: [wallet] }),
   policyOf: (wallet: Address) => publicClient.readContract({ address: config.factory(), abi: factoryAbi, functionName: "policyOf", args: [wallet] }),
 });

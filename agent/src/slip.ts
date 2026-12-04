@@ -135,8 +135,10 @@ ${row("To", `${esc(r.member)} · <span style="font-family:'Geist Mono',monospace
 ${row("For", `${esc(r.purpose)} <span style="color:#4a5a53">(${esc(r.category)})</span>`)}
 ${row("Requested", day(r.created_at))}
 ${row("Paid", r.paid_at ? `${day(r.paid_at)} · ${tx(r.pay_tx, "see the payment")}` : "")}
-${row("Spent", r.receipt_amount != null ? `${m(r.receipt_amount)}${proof ? `<br>${proof}` : ""}` : r.status === "paid" ? "Waiting for the receipt" : "")}
-${row("Money to give back", ch != null ? (ch > 0 ? m(ch) : "None") : "")}
+${reading?.kind === "returned"
+  ? row("Spent", `Nothing: not needed after all. ${esc(r.member)} sent the whole ${m(r.amount)} back to the team wallet${r.receipt_ref?.startsWith("tx:") ? ` · ${tx(r.receipt_ref.slice(3), "see the return")}` : ""}`)
+  : row("Spent", r.receipt_amount != null ? `${m(r.receipt_amount)}${proof ? `<br>${proof}` : ""}` : r.status === "paid" ? "Waiting for the receipt" : "")}
+${row("Money to give back", reading?.kind === "returned" ? "None: returned in full" : ch != null ? (ch > 0 ? m(ch) : "None") : "")}
 ${row("Closed", r.retired_at ? `${day(r.retired_at)} · ${tx(r.retire_tx, "see the record", true)}` : "")}
 ${row("Note", r.note ? esc(r.note) : "")}
 </table>
