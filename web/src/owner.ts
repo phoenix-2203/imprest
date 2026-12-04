@@ -564,7 +564,7 @@ async function dashboardView(me: any) {
   </div>
   <div class=card>
     <h2>${v2 ? "Members" : "Staff"}</h2>
-    <table><thead><tr><th>Name</th><th>Wallet</th>${v2 ? "<th>Paid in</th>" : ""}<th>Per request</th><th>Per day</th><th>Change owed</th><th>Telegram</th><th></th></tr></thead><tbody>
+    <table><thead><tr><th>Name</th><th>Wallet</th>${v2 ? "<th>Usually paid in</th>" : ""}<th>Per request</th><th>Per day</th><th>Change owed</th><th>Telegram</th><th></th></tr></thead><tbody>
     ${me.staff
       .filter((s: any) => s.active)
       .map(
@@ -580,7 +580,7 @@ async function dashboardView(me: any) {
     <div class=row>
       <div><label>Name</label><input id=sName placeholder="e.g. Ana"></div>
       <div><label>Their Celo wallet</label><input id=sWallet placeholder="0x…"></div>
-      ${v2 ? `<div><label>Paid in</label><select id=sCur>${Object.entries(CURRENCIES).map(([c, x]) => `<option value=${c}>${x.name} · ${x.country}</option>`).join("")}</select></div>` : ""}
+      ${v2 ? `<div><label>Usually paid in</label><select id=sCur>${Object.entries(CURRENCIES).map(([c, x]) => `<option value=${c}>${x.name} · ${x.country}</option>`).join("")}</select><span class=muted style="font-size:.8rem;display:block;margin-top:.25rem">Their default. They can pick another currency on any request.</span></div>` : ""}
       <div><label>Max per request (${v2 ? "$" : "₦"})</label><input id=sPer type=number value=${v2 ? 25 : 10000}></div>
       <div><label>Max per day (${v2 ? "$" : "₦"})</label><input id=sDay type=number value=${v2 ? 50 : 20000}></div>
     </div>
