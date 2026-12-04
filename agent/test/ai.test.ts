@@ -140,3 +140,7 @@ test("5 Dec: '1500 naira' has no purpose (the currency isn't one), and a follow-
   assert.equal(seen[0].messages.at(-1).content, "for data");
   delete process.env.GROQ_API_KEY;
 });
+
+test("'am I owing?' is a status question: the app answers from its records, never the AI", () => {
+  assert.deepEqual(parseIntent('{"action":"status"}', facts), { action: "status" });
+});

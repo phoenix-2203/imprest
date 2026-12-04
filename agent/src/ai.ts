@@ -90,6 +90,8 @@ export type Intent =
   | { action: "return_all" }
   | { action: "return_change" }
   | { action: "limits" }
+  /** "Am I owing?", "anything open?", "what's my status?": the app answers from its records, never the AI. */
+  | { action: "status" }
   | { action: "history" }
   | { action: "help"; reply: string }
   | { action: "unclear"; reply: string };
@@ -122,6 +124,7 @@ Reply with exactly one of:
 {"action":"return_all"}   they didn't use the money and want to send it all back.
 {"action":"return_change"}   they want to send back change they owe.
 {"action":"limits"}   they ask how much they can ask for / their limits.
+{"action":"status"}   they ask whether they owe anything, have money open / unproven, are owed money, or what their status is. ALWAYS use this for such questions: never answer them yourself.
 {"action":"history"}   they ask about their past requests or payments.
 {"action":"help","reply":string}   a question about how Imprest works, or small talk. reply: 1-3 short sentences.
 {"action":"unclear","reply":string}   you can't tell. reply: ONE short question.
@@ -191,6 +194,7 @@ export function parseIntent(raw: string, f: Facts): Intent | null {
     case "return_all":
     case "return_change":
     case "limits":
+    case "status":
     case "history":
       return { action: j.action };
     case "help":

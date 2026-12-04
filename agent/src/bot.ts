@@ -440,6 +440,21 @@ export function makeBot(deps: Deps): Bot & { hooks: BotHooks } {
   const remember = (key: string, ...turns: Turn[]) => chats.set(key, { at: Date.now(), turns: [...recent(key), ...turns].slice(-6) });
   const forget = (key: string) => chats.delete(key);
 
+  /** Where a member stands, from the records (what they owe, what's open, what the team owes them). */
+  function statusText(s: Staff): string {
+    const open = db.prepare("SELECT amount, currency, purpose FROM requests WHERE staff_id = ? AND status = 'paid' ORDER BY paid_at").all(s.id) as any[];
+    const rev = db.prepare("SELECT amount, currency, purpose FROM requests WHERE staff_id = ? AND status = 'review'").all(s.id) as any[];
+    const owes = owedByCurrency(db, s.id);
+    const them = owedToMember(db, s.id);
+    const lines = [
+      ...open.map((r) => `• Open advance: ${money(r.currency ?? "cNGN", r.amount)} for ${r.purpose}. Prove it (the payment's transaction hash or a receipt photo), or send it back if you didn't use it.`),
+      ...rev.map((r) => `• Receipt with the owner: ${money(r.currency ?? "cNGN", r.amount)} for ${r.purpose}.`),
+      ...owes.map((o) => `• Change to send back: ${money(o.currency, o.amount)}.`),
+      ...them.map((o) => `• The team owes you ${money(o.currency, o.amount)} (over-spend on ${o.purpose}).`),
+    ];
+    return lines.length ? `Here's where you stand:\n${lines.join("\n")}` : "You're all clear: nothing open, nothing owed either way.";
+  }
+
   /** Money asks understood by the AI, waiting for the member's Yes. */
   const aiAsks = new Map<string, { amount: number; currency: string; purpose: string; at: number }>();
 
@@ -484,6 +499,9 @@ export function makeBot(deps: Deps): Bot & { hooks: BotHooks } {
       }
       case "limits":
         await ctx.reply(await limitsText(s), { reply_markup: menuFor(s) });
+        return true;
+      case "status":
+        await ctx.reply(statusText(s), { reply_markup: menuFor(s) });
         return true;
       case "history": {
         const rows = db.prepare("SELECT amount, currency, purpose, status, created_at FROM requests WHERE staff_id = ? ORDER BY created_at DESC LIMIT 5").all(s.id) as any[];
