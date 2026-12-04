@@ -96,6 +96,35 @@ async function recoverCredential(): Promise<Cred> {
   return { kind: "webauthn", id, publicKey: key as `0x${string}`, rpId: location.hostname };
 }
 
+/**
+ * Wallet apps' built-in browsers (Zerion, MetaMask, Trust, MiniPay, Coinbase, OKX, Bitget, Rainbow…) don't let
+ * a website make or use a passkey; iOS only allows that in Safari and apps Apple has cleared for the domain.
+ * Owners set up and approve with a passkey, so they're sent to the phone's own browser.
+ */
+const ua = navigator.userAgent;
+const inWalletBrowser =
+  /Zerion|MetaMaskMobile|Trust|MiniPay|Opera Mini|CoinbaseWallet|OKApp|Bitget|BitKeep|Rainbow|imToken|TokenPocket|Valora|Phantom|Rabby|SafePal|Binance/i.test(ua) ||
+  (/iPhone|iPad|Android/i.test(ua) && !!(window as any).ethereum);
+const isIOS = /iPhone|iPad/i.test(ua);
+const openElsewhereNote = () => `<div class="imp-note imp-note--warn" id=walletBrowser style="margin-bottom:1rem">
+  <strong>Open this page in ${isIOS ? "Safari" : "Chrome"}.</strong> Wallet apps' built-in browsers can't create or use passkeys, and your team wallet is held by a passkey.
+  Copy the link, then paste it into ${isIOS ? "Safari" : "Chrome"}. (Members can use any browser, wallet apps included.)
+  <p style="margin:.5rem 0 0"><button class=ghost id=copyLink>Copy link</button></p></div>`;
+const wireOpenElsewhere = () => {
+  const b = document.querySelector<HTMLButtonElement>("#copyLink");
+  if (b) b.onclick = async () => { try { await navigator.clipboard.writeText(location.href); b.textContent = "Copied"; } catch { prompt("Copy this link", location.href); } };
+};
+/** WebAuthn's own errors, in plain words. */
+const plainError = (e: any): string => {
+  const m = String(e?.message ?? e);
+  if (e?.name === "NotAllowedError" || /not allowed by the user agent|denied permission|Failed to create credential|NotAllowedError/i.test(m))
+    return inWalletBrowser
+      ? `This wallet app's browser can't use passkeys. Open the page in ${isIOS ? "Safari" : "Chrome"} instead (Copy link above).`
+      : "The passkey prompt was closed or blocked. Try again, and make sure this is your phone's own browser (Safari or Chrome), not a wallet app's.";
+  if (e?.name === "InvalidStateError") return "This device already has a passkey for Imprest. Use \"Unlock with your passkey\" below.";
+  return m;
+};
+
 async function unlock() {
   if (admin) return admin;
   const cred = savedCred();
@@ -136,7 +165,7 @@ function busy<T>(btn: HTMLButtonElement, out: HTMLElement, fn: () => Promise<T>)
       await fn();
     } catch (e: any) {
       out.className = "msg bad";
-      out.textContent = e?.message ?? String(e);
+      out.textContent = plainError(e);
     } finally {
       btn.disabled = false;
     }
@@ -148,6 +177,7 @@ function busy<T>(btn: HTMLButtonElement, out: HTMLElement, fn: () => Promise<T>)
 function setupView() {
   app.innerHTML = `
   <h1>Start a team float</h1>
+  ${inWalletBrowser ? openElsewhereNote() : ""}
   <p class=lead>One USD₮ float. Members ask from their phone and get paid in their own stablecoin, only inside the limits you set here, and only after proving their last spend.</p>
   <div class=card>
     <ol class=steps>
@@ -159,6 +189,7 @@ function setupView() {
     <p><button id=go>Create wallet with passkey</button></p><div id=out class=msg></div>
     <p class=muted style="font-size:.85rem">Already set up on this device? <a href=# id=back>Unlock with your passkey</a></p>
   </div>`;
+  wireOpenElsewhere();
   const go = $<HTMLButtonElement>("#go");
   go.onclick = busy(go, $("#out"), async () => {
     const name = $<HTMLInputElement>("#name").value.trim();
@@ -173,7 +204,13 @@ function setupView() {
   });
   $("#back").onclick = async (e) => {
     e.preventDefault();
-    await unlock();
+    try {
+      await unlock();
+    } catch (err: any) {
+      $("#out").className = "msg bad";
+      $("#out").textContent = plainError(err);
+      return;
+    }
     store.wallet = admin!.wallet.address;
     $("#out").textContent = store.token ? "Unlocked." : "This device doesn't have your owner link. Open Imprest on the device you set it up on.";
     if (store.token) render();
