@@ -29,3 +29,6 @@
 .imp-st-hist li > div { min-width: 0; }
 .imp-st-note { display: flex; gap: 0.6rem; align-items: flex-start; font-size: 0.875rem; color: var(--ink-2); margin: 0; }
 .imp-st-note svg { width: 18px; height: 18px; flex: none; margin-top: 0.15rem; }
+/* the team wallet, with a copy button, where a member sends money back by hand */
+.imp-st-addr { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin: 0.4rem 0 0.6rem; }
+.imp-st-addr .imp-addr { word-break: break-all; font-size: 0.85rem; }

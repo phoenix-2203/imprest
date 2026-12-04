@@ -6,7 +6,7 @@ import { LOCAL } from "../content/corridors";
 import { icon } from "../ui/icons";
 import { stamp } from "../ui/stamp";
 import { toast } from "../ui/toast";
-import { day, daysSince, esc, naira, short, txA } from "../ui/money";
+import { bindCopy, copyBtn, day, daysSince, esc, naira, short, txA } from "../ui/money";
 import { CURRENCIES, PRESETS, money } from "../content/currencies";
 
 /**
@@ -149,7 +149,8 @@ function openCard(me: Me) {
       <p class="imp-small">Send the whole ${own(o, o.amount)} back to ${esc(me.business)}'s team wallet. The advance closes as returned${(o.currency ?? "cNGN") !== "USDT" && team ? " and it's swapped back to USD₮" : ""}.</p>
       <div id="allWays"></div>
       <details class="imp-st-other"><summary>Sent it another way?</summary>
-        <p class="imp-small imp-muted">Send ${own(o, o.amount)} on Celo to <span class="imp-addr">${esc(me.storeWallet)}</span>, then paste the transaction hash.</p>
+        <p class="imp-small imp-muted">Send ${own(o, o.amount)} ${esc(CURRENCIES[team ? (o.currency ?? "USDT") : "cNGN"]?.name ?? "")} on the Celo network to the team wallet, then paste the transaction hash.</p>
+        <p class="imp-st-addr"><span class="imp-addr">${esc(me.storeWallet)}</span> ${copyBtn(me.storeWallet, "Copy address")}</p>
         <label class="imp-field"><span>Transaction hash</span><input class="imp-input" id="allHash" placeholder="0x…" autocomplete="off"></label>
         <button type="button" class="imp-btn imp-btn--ghost" id="allCheck" style="margin-top:.6rem">I've sent it</button>
       </details>
@@ -164,7 +165,8 @@ function changeCard(me: Me) {
     <p>You owe <b class="imp-hl">${money(owedCur, me.changeOwed)}</b> from your last advance. It goes back to ${esc(me.business)}'s float.</p>
     <div id="retWays"></div>
     <details class="imp-st-other"><summary>Sent it another way?</summary>
-      <p class="imp-small imp-muted">Send ${money(owedCur, me.changeOwed)} ${esc(CURRENCIES[owedCur]?.name ?? owedCur)} on Celo to <span class="imp-addr">${esc(me.storeWallet)}</span>, then paste the transaction hash.</p>
+      <p class="imp-small imp-muted">Send ${money(owedCur, me.changeOwed)} ${esc(CURRENCIES[owedCur]?.name ?? owedCur)} on the Celo network to the team wallet, then paste the transaction hash.</p>
+      <p class="imp-st-addr"><span class="imp-addr">${esc(me.storeWallet)}</span> ${copyBtn(me.storeWallet, "Copy address")}</p>
       <label class="imp-field"><span>Transaction hash</span><input class="imp-input" id="retHash" placeholder="0x…" autocomplete="off"></label>
       <button type="button" class="imp-btn imp-btn--ghost" id="retCheck" style="margin-top:.6rem">I've sent it</button>
     </details>
@@ -222,6 +224,8 @@ async function render(): Promise<void> {
     ${me.changeOwed > 0 ? changeCard(me) : ""}
     ${historyCard(me)}
     <p class="imp-st-note">${icon("wallet")}<span>Paid in ${esc(token)} to your Celo wallet <span class="imp-addr">${short(me.staffWallet)}</span>${isMiniPay ? " (this MiniPay)" : ""}. You can also ask and prove spends from chat with your invite link.</span></p>`;
+
+  bindCopy(app);
 
   // ask
   const form = $<HTMLFormElement>("#askForm");
