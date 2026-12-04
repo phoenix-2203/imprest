@@ -8,7 +8,7 @@ import { erc20Abi, fromUnits, publicClient, TOKENS } from "./chain.js";
 import { ask, indicativeRate, decide, submitReceipt, decideReceipt, forgiveChange, payBack, getRequest, retireWithTx, type Deps, type Outcome } from "./engine.js";
 import { owedNow, owedByCurrency, scanChangeReturns } from "./onchain.js";
 import { txHashIn } from "./rules.js";
-import { interpret, looksLikeSeed, logAi, type Facts, type Intent } from "./ai.js";
+import { interpret, looksLikeSeed, logAi, type Facts, type Intent, type Turn } from "./ai.js";
 import { owedToMember } from "./onchain.js";
 import { sweep } from "./sweep.js";
 import { liveSweepDeps } from "./live.js";
@@ -431,6 +431,15 @@ export function makeBot(deps: Deps): Bot & { hooks: BotHooks } {
     };
   }
 
+  /** Each member's last few messages with the bot (15 minutes), so a follow-up completes what they started. */
+  const chats = new Map<string, { at: number; turns: Turn[] }>();
+  const recent = (key: string): Turn[] => {
+    const c = chats.get(key);
+    return c && Date.now() - c.at < 15 * 60_000 ? c.turns : [];
+  };
+  const remember = (key: string, ...turns: Turn[]) => chats.set(key, { at: Date.now(), turns: [...recent(key), ...turns].slice(-6) });
+  const forget = (key: string) => chats.delete(key);
+
   /** Money asks understood by the AI, waiting for the member's Yes. */
   const aiAsks = new Map<string, { amount: number; currency: string; purpose: string; at: number }>();
 
@@ -442,9 +451,16 @@ export function makeBot(deps: Deps): Bot & { hooks: BotHooks } {
       case "ask": {
         const cur = it.currency ?? memberCur(b, s);
         aiAsks.set(key, { amount: it.amount, currency: cur, purpose: it.purpose, at: Date.now() });
-        await ctx.reply(`You want ${money(cur, it.amount)} for ${it.purpose}, paid in ${currency(cur).name}?`, {
-          reply_markup: new InlineKeyboard().text("✅ Yes, ask for it", "ai:y").text("✏️ No", "ai:n"),
-        });
+        const q = `You want ${money(cur, it.amount)} for ${it.purpose}, paid in ${currency(cur).name}?`;
+        remember(key, { role: "assistant", content: q });
+        await ctx.reply(q, { reply_markup: new InlineKeyboard().text("✅ Yes, ask for it", "ai:y").text("✏️ No", "ai:n") });
+        return true;
+      }
+      case "ask_part": {
+        const cur = it.currency ?? memberCur(b, s);
+        const q = it.amount ? `What's the ${money(cur, it.amount)} for?` : `How much do you need for ${it.purpose}${currency(cur) ? `, in ${currency(cur).name}` : ""}?`;
+        remember(key, { role: "assistant", content: q });
+        await ctx.reply(q);
         return true;
       }
       case "spent": {
@@ -477,6 +493,7 @@ export function makeBot(deps: Deps): Bot & { hooks: BotHooks } {
       }
       case "help":
       case "unclear":
+        remember(key, { role: "assistant", content: it.reply });
         await ctx.reply(it.reply, { reply_markup: menuFor(s) });
         return true;
     }
@@ -489,6 +506,7 @@ export function makeBot(deps: Deps): Bot & { hooks: BotHooks } {
     const key = String(ctx.from.id);
     const a = aiAsks.get(key);
     aiAsks.delete(key);
+    forget(key); // a finished (or cancelled) request starts the next conversation fresh
     if (!s) return;
     if (ctx.match[1] === "n" || !a || Date.now() - a.at > 10 * 60_000) return ctx.reply(a ? "OK, nothing asked. Type it again, or use the menu." : "That timed out. Ask again.", { reply_markup: menuFor(s) });
     await ctx.replyWithChatAction("typing").catch(() => {});
@@ -527,7 +545,9 @@ export function makeBot(deps: Deps): Bot & { hooks: BotHooks } {
     // The AI reads what they meant; the engine still checks everything, and money only moves after a Yes tap.
     if (aiOn(s)) {
       await ctx.replyWithChatAction("typing").catch(() => {});
-      const it = await interpret(ctx.message.text, factsFor(s), { db, staffId: s.id });
+      const key = String(ctx.from.id);
+      const it = await interpret(ctx.message.text, factsFor(s), { db, staffId: s.id, history: recent(key) });
+      remember(key, { role: "user", content: ctx.message.text });
       if (it && (await actOn(ctx, s, it))) return;
     }
     const o = owedNow(db, s.id);

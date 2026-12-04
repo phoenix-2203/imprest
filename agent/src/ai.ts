@@ -84,6 +84,8 @@ export async function groq(messages: unknown[], opts: { model?: string; json?: b
 
 export type Intent =
   | { action: "ask"; amount: number; currency: string | null; purpose: string }
+  /** Part of a request: an amount without a purpose, or a purpose without an amount. The bot asks for the rest. */
+  | { action: "ask_part"; amount: number | null; currency: string | null; purpose: string | null }
   | { action: "spent"; amount: number } // the amount on a receipt they're proving
   | { action: "return_all" }
   | { action: "return_change" }
@@ -114,7 +116,8 @@ const SYSTEM = `You are the message reader for Imprest, a team expense app on Ce
 Your only job: turn ONE member message into ONE JSON object. You never move money, approve, promise, or decide anything; the app does that after the member taps Yes.
 
 Reply with exactly one of:
-{"action":"ask","amount":number,"currency":CODE|null,"purpose":string}   member wants money now. purpose = a few words. currency only if they named one (see CODES), else null.
+{"action":"ask","amount":number,"currency":CODE|null,"purpose":string}   member wants money now. purpose = what it's for, a few words (never the currency name: "1500 naira" has NO purpose). currency only if they named one (see CODES), else null.
+{"action":"ask_part","amount":number|null,"currency":CODE|null,"purpose":string|null}   they want money but gave only the amount or only the purpose. Use the RECENT CONVERSATION: if an earlier message gave the amount and this one the purpose (or the reverse), that's a full "ask".
 {"action":"spent","amount":number}   member is telling how much a receipt / their purchase came to (e.g. "it was 5.40", "that is the price, $5").
 {"action":"return_all"}   they didn't use the money and want to send it all back.
 {"action":"return_change"}   they want to send back change they owe.
@@ -156,6 +159,8 @@ export function looksLikeSeed(text: string): boolean {
   return [12, 15, 18, 21, 24].includes(words.length) && words.every((w) => /^[a-z]{3,8}$/.test(w));
 }
 
+const CURRENCY_WORDS = /\b(naira|ngn|cngn|usd|usdt|dollars?|bucks|reais|real|brl|wbrl|rupiah|idr|idrx|pesos?|mxn|wmxn|ars|wars|cop|wcop|money|cash)\b/gi;
+
 /** Checks the model's JSON against the action list; anything off is null ("didn't understand"). */
 export function parseIntent(raw: string, f: Facts): Intent | null {
   let j: any;
@@ -167,12 +172,17 @@ export function parseIntent(raw: string, f: Facts): Intent | null {
   const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v > 0 && v < 1e12 ? Math.round(v * 100) / 100 : typeof v === "string" && /^\d[\d,]*(\.\d+)?$/.test(v) ? Number(v.replace(/,/g, "")) : null);
   const text = (v: unknown, max: number) => (typeof v === "string" && v.trim() ? v.trim().replace(/\s+/g, " ").slice(0, max) : null);
   switch (j?.action) {
-    case "ask": {
+    case "ask":
+    case "ask_part": {
       const amount = num(j.amount);
-      const purpose = text(j.purpose, 80);
-      if (!amount || !purpose) return null;
+      // A purpose that is only a currency ("naira", "usdt", "₦") is no purpose.
+      const raw = text(j.purpose, 80);
+      const purpose = raw && raw.replace(/[^\p{L}\p{N} ]/gu, " ").replace(CURRENCY_WORDS, " ").replace(/\b(for|on)\b/gi, " ").trim() ? raw.replace(/^(for|on)\s+/i, "") : null;
       const currency = typeof j.currency === "string" && f.currencies.includes(j.currency) ? j.currency : null;
-      return { action: "ask", amount, currency, purpose };
+      if (j.amount != null && !amount) return null; // an amount that isn't a positive number: not understood
+      if (amount && purpose) return { action: "ask", amount, currency, purpose };
+      if (!amount && !purpose) return null;
+      return { action: "ask_part", amount, currency, purpose };
     }
     case "spent": {
       const amount = num(j.amount);
@@ -195,7 +205,13 @@ export function parseIntent(raw: string, f: Facts): Intent | null {
 }
 
 /** What the member's message means, or null (no key, AI off, Groq down or slow, or a reply we won't use). */
-export async function interpret(message: string, f: Facts, opts: { db?: DatabaseSync; staffId?: number; fetch?: Fetch } = {}): Promise<Intent | null> {
+export type Turn = { role: "user" | "assistant"; content: string };
+
+/**
+ * What the member's message means, or null. `history`: this member's last few messages with the bot (minutes old),
+ * so "1500 naira" then "for data" is one request.
+ */
+export async function interpret(message: string, f: Facts, opts: { db?: DatabaseSync; staffId?: number; fetch?: Fetch; history?: Turn[] } = {}): Promise<Intent | null> {
   if (!ai.chatOn() || looksLikeSeed(message)) return null;
   const facts = { ...f, currencies: undefined, CODES };
   let raw = "";
@@ -205,6 +221,7 @@ export async function interpret(message: string, f: Facts, opts: { db?: Database
       [
         { role: "system", content: SYSTEM },
         { role: "system", content: `FACTS (from the app, true): ${JSON.stringify(facts)}` },
+        ...(opts.history?.length ? [{ role: "system", content: `RECENT CONVERSATION (oldest first, for context only; read the LAST user message):\n${opts.history.map((t) => `${t.role === "user" ? "member" : "bot"}: ${t.content.slice(0, 200)}`).join("\n")}` }] : []),
         { role: "user", content: message.slice(0, 600) },
       ],
       { json: true },

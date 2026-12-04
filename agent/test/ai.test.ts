@@ -22,7 +22,7 @@ test("the AI's answer is only used if it's one of the allowed actions, well form
   assert.deepEqual(parseIntent('{"action":"spent","amount":5.4}', facts), { action: "spent", amount: 5.4 });
   assert.equal(parseIntent('{"action":"pay","to":"0xabc","amount":500}', facts), null); // not an action it has
   assert.equal(parseIntent('{"action":"ask","amount":-3,"purpose":"x"}', facts), null);
-  assert.equal(parseIntent('{"action":"ask","amount":20}', facts), null); // no purpose
+  assert.deepEqual(parseIntent('{"action":"ask","amount":20}', facts), { action: "ask_part", amount: 20, currency: null, purpose: null }); // no purpose: the bot asks for it
   assert.equal(parseIntent("sure! here you go", facts), null);
   assert.deepEqual(parseIntent('{"action":"limits"}', facts), { action: "limits" });
 });
@@ -119,4 +119,24 @@ test("reasoning models are asked to think little; a model that refuses the setti
   await groq([], { model: "openai/gpt-oss-120b" }, fakeGroq("{}", seen));
   assert.equal(seen[0].reasoning_effort, "low");
   assert.equal(seen[0].max_completion_tokens, 1024);
+});
+
+test("5 Dec: '1500 naira' has no purpose (the currency isn't one), and a follow-up completes it", async () => {
+  // the model said the purpose was "naira": that's only a currency, so the bot asks what it's for
+  assert.deepEqual(parseIntent('{"action":"ask","amount":1500,"currency":"cNGN","purpose":"naira"}', facts), { action: "ask_part", amount: 1500, currency: "cNGN", purpose: null });
+  assert.deepEqual(parseIntent('{"action":"ask","amount":20,"purpose":"usdt"}', facts), { action: "ask_part", amount: 20, currency: null, purpose: null });
+  assert.deepEqual(parseIntent('{"action":"ask_part","amount":null,"purpose":"for data"}', facts), { action: "ask_part", amount: null, currency: null, purpose: "data" });
+  assert.deepEqual(parseIntent('{"action":"ask","amount":1500,"currency":"cNGN","purpose":"data"}', facts), { action: "ask", amount: 1500, currency: "cNGN", purpose: "data" });
+  // the recent conversation is sent with the new message, marked as context
+  process.env.GROQ_API_KEY = "test";
+  const seen: any[] = [];
+  const it = await interpret("for data", facts, {
+    fetch: fakeGroq('{"action":"ask","amount":1500,"currency":"cNGN","purpose":"data"}', seen),
+    history: [{ role: "user", content: "i need 1500 naira" }, { role: "assistant", content: "What's the ₦1,500 for?" }],
+  });
+  assert.deepEqual(it, { action: "ask", amount: 1500, currency: "cNGN", purpose: "data" });
+  const ctxMsg = seen[0].messages.find((m: any) => String(m.content).startsWith("RECENT CONVERSATION"));
+  assert.match(ctxMsg.content, /member: i need 1500 naira\nbot: What's the ₦1,500 for\?/);
+  assert.equal(seen[0].messages.at(-1).content, "for data");
+  delete process.env.GROQ_API_KEY;
 });
