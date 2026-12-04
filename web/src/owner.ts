@@ -1,5 +1,5 @@
 import { CELO, NATIVE_TOKEN, signerFromPasskey, agentPageUrl, approvedSignatureCheckers, createClient, deserializeSession, erc8004AgentCount, keyHashForSessionOrKey, serializeSession, type Signer } from "@altananetwork/sdk";
-import { encodeFunctionData, getAddress, type Address } from "viem";
+import { encodeFunctionData, getAddress, getContractAddress, type Address } from "viem";
 import { Bytes, Hash, Hex, P256, PublicKey, WebAuthnP256 } from "ox";
 import { $, api, ATTRIBUTION, erc20, esc, factoryAbi, fromUnits, header, naira, policyAbi, teamAbi, teamFactoryAbi, CURRENCIES, money, usd, pub, short, TEXTILE_REACTOR, TOKENS, txLink, units } from "./shared";
 
@@ -149,8 +149,13 @@ async function unlock() {
   }
 }
 
-async function exec(calls: { to: Address; data: `0x${string}`; value?: bigint }[], feeToken: Address = TOKENS.USDT) {
+async function exec(calls: { to: Address; data: `0x${string}`; value?: bigint }[], feeToken?: Address) {
   const a = await unlock();
+  // Fees in USD₮ when the float has some, otherwise in CELO (a new team has CELO before its float arrives).
+  if (!feeToken) {
+    const bal = await pub.readContract({ address: TOKENS.USDT, abi: erc20, functionName: "balanceOf", args: [a.wallet.address] }).catch(() => 0n);
+    feeToken = bal >= 50_000n ? TOKENS.USDT : (NATIVE_TOKEN as Address);
+  }
   const r = await client.execute({ wallet: a.wallet, signer: a.signer, calls: calls.map((c) => ({ value: 0n, ...c })), feeToken });
   if (r.status !== "CONFIRMED") throw new Error(`Transaction ${r.status.toLowerCase()} (code ${r.statusCode ?? "?"})`);
   return r.transactionHash!;
@@ -290,8 +295,8 @@ async function fundAndActivateView(me: any) {
           <div id=qrBox hidden></div>
         </div>
         <span class=muted style="font-size:.85rem">Only send on Celo. Tokens sent on another network (Ethereum, Tron, BNB…) won't arrive. Balances update here by themselves.</span></li>
-      <li class="${celo >= 15 ? "done" : "now"}">Add about <b>20 CELO</b> to that address. It pays for setting up: Altana's one-time registration of your key and the agent's key (about $1, the rest refunded) and the network fees. Balance: <b>${celo.toFixed(2)} CELO</b> <a href=# id=refresh>refresh</a></li>
-      <li class="${celo >= 15 ? "now" : ""}">Set your limits and switch the agent on.</li>
+      <li class="${celo >= 25 ? "done" : "now"}">Add <b>30 CELO</b> (roughly $1.70) to that address. Setting up uses about 22 of it, once: Altana's registration of your key and the agent's key ($0.50 each, paid in CELO, about 10 CELO each at today's price) and the network fees. The rest is an allowance: the registration fee follows the ETH price and can move between the quote and the payment, and what's left stays in your wallet for later fees, like adding members. Balance: <b>${celo.toFixed(2)} CELO</b> <a href=# id=refresh>refresh</a></li>
+      <li class="${celo >= 25 ? "now" : ""}">Set your limits and switch the agent on.</li>
       <li>Add the team's USD₮ float, any time after. Members are paid from it. ${usdt > 0n ? `Balance now: <b>${fromUnits(usdt).toFixed(2)} USD₮</b>` : "You'll find the address and QR code on your team page."}</li>
     </ol>
     <div class=row>
@@ -300,7 +305,7 @@ async function fundAndActivateView(me: any) {
       <div><label>Ask me before paying more than (${cur})</label><input id=approve type=number value=${me.business.approvalOver}></div>
       <div><label>Agent key lasts</label><select id=keyDays><option value=7>7 days</option><option value=30 selected>30 days</option><option value=90>90 days</option></select></div>
     </div>
-    <p><button id=go ${celo >= 15 ? "" : "disabled"}>${hasPolicy ? "Switch the agent on" : "Create limits and switch the agent on"}</button></p>
+    <p><button id=go ${celo >= 25 || hasPolicy ? "" : "disabled"}>${hasPolicy ? "Switch the agent on" : "Create limits and switch the agent on"}</button></p>
     <div id=out class=msg></div>
     <p class=muted style="font-size:.85rem">${v2 ? "This creates your team's spending rules on Celo, lets them pay members from your USD₮ float (swapped by Textile into each member's own currency), and gives the agent a key (for as long as you choose above) that can only pay and close advances through those rules." : "This creates your petty cash rules on Celo, lets them pay out cNGN from your wallet, and gives the agent a key (for as long as you choose above) that can only convert USD₮ (up to your daily cap) and pay staff through those rules."} You can switch it off any time.</p>
   </div>`;
@@ -318,16 +323,21 @@ async function fundAndActivateView(me: any) {
     const keyDays = [7, 30, 90].includes(Number($<HTMLSelectElement>("#keyDays").value)) ? Number($<HTMLSelectElement>("#keyDays").value) : 30;
     await api("/api/me", { method: "PATCH", token: store.token, body: JSON.stringify({ approvalOver: Number($<HTMLInputElement>("#approve").value) }) });
     let p = policy as Address;
+    // The rules contract pays members out of the wallet: v2 in USD₮ or any team currency, v1 in cNGN.
+    const payTokens = v2 ? TEAM_TOKENS : [TOKENS.cNGN];
+    const approveAll = (to: Address) => payTokens.map((t) => ({ to: t, data: encodeFunctionData({ abi: erc20, functionName: "approve", args: [to, 2n ** 255n] }) }));
     if (!hasPolicy) {
       const f = v2 ? { address: cfg.teamFactory, abi: teamFactoryAbi } : { address: cfg.factory, abi: factoryAbi };
-      await exec([{ to: f.address, data: encodeFunctionData({ abi: f.abi, functionName: "create", args: [units(floatCap)] }) }], NATIVE_TOKEN as Address);
+      // One passkey tap for "create the rules" and "let them pay": the factory deploys with CREATE, so the new
+      // contract's address follows from the factory's nonce. If someone else's team lands first, the guess is
+      // wrong and the approvals below run again for the real address. A wrong guess is harmless: a team
+      // contract can only pull from the wallet that created it (its immutable float).
+      const nonce = await pub.getTransactionCount({ address: f.address });
+      const guess = getContractAddress({ from: f.address, nonce: BigInt(nonce) });
+      await exec([{ to: f.address, data: encodeFunctionData({ abi: f.abi, functionName: "create", args: [units(floatCap)] }) }, ...approveAll(guess)], NATIVE_TOKEN as Address);
       p = (await lookup()) as Address;
     }
-    // The policy, not the agent, pulls cNGN for payouts, within its own caps. Checked every time,
-    // so a retry after a half-finished setup still approves.
-    // The rules contract pays members out of the wallet: v2 in USD₮ or any team currency (one passkey
-    // approval for all of them), v1 in cNGN.
-    const payTokens = v2 ? TEAM_TOKENS : [TOKENS.cNGN];
+    // Checked every time, so a retry after a half-finished setup (or a wrong guess above) still approves.
     const missing: Address[] = [];
     for (const t of payTokens) {
       const allowance = await pub.readContract({ address: t, abi: erc20, functionName: "allowance", args: [me.business.wallet, p] });
