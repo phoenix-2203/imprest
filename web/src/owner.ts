@@ -295,7 +295,9 @@ async function fundAndActivateView(me: any) {
           <div id=qrBox hidden></div>
         </div>
         <span class=muted style="font-size:.85rem">Only send on Celo. Tokens sent on another network (Ethereum, Tron, BNB…) won't arrive. Balances update here by themselves.</span></li>
-      <li class="${celo >= 25 ? "done" : "now"}">Add <b>30 CELO</b> (roughly $1.70) to that address. Setting up uses about 22 of it, once: Altana's registration of your key and the agent's key ($0.50 each, paid in CELO, about 10 CELO each at today's price) and the network fees. The rest is an allowance: the registration fee follows the ETH price and can move between the quote and the payment, and what's left stays in your wallet for later fees, like adding members. Balance: <b>${celo.toFixed(2)} CELO</b> <a href=# id=refresh>refresh</a></li>
+      <li class="${celo >= 25 ? "done" : "now"}">Add <b>30 CELO</b> <span class=muted>(about $1.70)</span>. A one-time setup cost, with room to spare for later fees.
+        <details class=why><summary>What it covers</summary>Two Altana key registrations, yours and the agent's, at $0.50 each, plus network fees: about 22 CELO. The rest stays in your wallet.</details>
+        Balance: <b>${celo.toFixed(2)} CELO</b> <a href=# id=refresh>refresh</a></li>
       <li class="${celo >= 25 ? "now" : ""}">Set your limits and switch the agent on.</li>
       <li>Add the team's USD₮ float, any time after. Members are paid from it. ${usdt > 0n ? `Balance now: <b>${fromUnits(usdt).toFixed(2)} USD₮</b>` : "You'll find the address and QR code on your team page."}</li>
     </ol>
