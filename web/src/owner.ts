@@ -217,7 +217,6 @@ function setupView() {
   };
 }
 
-const isMobile = /iPhone|iPad|Android/i.test(navigator.userAgent);
 /** Copy (with a select-the-text fallback), a QR of the plain address (every wallet and exchange reads it), and balance polling. */
 function wireFunding(wallet: string, usdt: bigint, celo: number) {
   const addr = $("#fundAddr");
@@ -287,7 +286,7 @@ async function fundAndActivateView(me: any) {
       <li class=done>Team wallet created. Send USD₮ and CELO <b>on the Celo network</b> to this address:
         <div class=fundbox>
           <code class="mono fundaddr" id=fundAddr>${esc(me.business.wallet)}</code>
-          <p class=fundbtns><button type=button id=copyAddr>Copy address</button> <button type=button class=ghost id=showQr>Show QR code</button>${isMobile ? ` <a class="btn ghost" href="ethereum:${TOKENS.USDT}@42220/transfer?address=${me.business.wallet}">Pay USD₮ from wallet app</a> <a class="btn ghost" href="ethereum:${me.business.wallet}@42220">Pay CELO from wallet app</a>` : ""}</p>
+          <p class=fundbtns><button type=button id=copyAddr>Copy address</button> <button type=button class=ghost id=showQr>Show QR code</button></p>
           <div id=qrBox hidden></div>
         </div>
         <span class=muted style="font-size:.85rem">Only send on Celo. Tokens sent on another network (Ethereum, Tron, BNB…) won't arrive. Balances update here by themselves.</span></li>
