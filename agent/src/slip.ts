@@ -38,6 +38,12 @@ export type RecordRow = {
   convert_tx: string | null;
   retire_tx: string | null;
   note: string | null;
+  settle: string | null;
+  settle_amount: number | null;
+  receipt_claimed: number | null;
+  pays_back: number | null;
+  paid_back_by: number | null;
+  rejections: number | null;
 };
 
 export function records(db: DatabaseSync, v: Viewer, id?: number): RecordRow[] {
@@ -46,7 +52,8 @@ export function records(db: DatabaseSync, v: Viewer, id?: number): RecordRow[] {
   return db
     .prepare(
       `SELECT r.id, r.created_at, r.paid_at, r.retired_at, s.name AS member, s.wallet AS member_wallet, r.purpose, r.category, r.currency, r.amount, r.usd_cost,
-              r.status, r.receipt_amount, r.receipt_ref, r.receipt_reading, r.receipt_path, r.pay_tx, r.convert_tx, r.retire_tx, r.note
+              r.status, r.receipt_amount, r.receipt_ref, r.receipt_reading, r.receipt_path, r.pay_tx, r.convert_tx, r.retire_tx, r.note,
+              r.settle, r.settle_amount, r.receipt_claimed, r.pays_back, r.paid_back_by, r.rejections
        FROM requests r JOIN staff s ON s.id = r.staff_id WHERE ${where} ORDER BY r.created_at`,
     )
     .all(...args) as RecordRow[];
@@ -58,7 +65,20 @@ const day = (t: number | null) =>
   t ? new Date(t * 1000).toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "UTC" }) + " UTC" : "";
 const iso = (t: number | null) => (t ? new Date(t * 1000).toISOString().replace("T", " ").slice(0, 16) + " UTC" : "");
 const proofTx = (r: RecordRow) => (r.receipt_ref?.startsWith("tx:") ? r.receipt_ref.slice(3) : null);
-const change = (r: RecordRow) => (r.status === "retired" && r.receipt_amount != null ? Math.round((r.amount - r.receipt_amount) * 100) / 100 : null);
+/** Change the member owes on this advance (none if the owner forgave it). */
+const change = (r: RecordRow) => (r.status === "retired" && r.receipt_amount != null ? (r.settle === "forgiven" ? 0 : Math.round((r.amount - r.receipt_amount) * 100) / 100) : null);
+/** How the owner settled it, in words (also a CSV column). */
+export function settledText(r: { settle?: string | null; settle_amount?: number | null; paid_back_by?: number | null; pays_back?: number | null; rejections?: number | null; currency?: string | null }): string {
+  const m = (n: number | null | undefined) => money(r.currency ?? "cNGN", n ?? 0);
+  const parts = [
+    r.pays_back ? `pays back the over-spend on advance #${r.pays_back}` : "",
+    r.settle === "forgiven" ? `${m(r.settle_amount)} left over, forgiven by the owner` : "",
+    r.settle === "owed" ? `${m(r.settle_amount)} left over, owed back by the member (owner's decision)` : "",
+    r.settle === "owed_to_member" ? `receipt over the advance, accepted by the owner: ${m(r.settle_amount)} ${r.paid_back_by ? `paid back to the member (#${r.paid_back_by})` : "owed to the member"}` : "",
+    r.rejections ? `${r.rejections} receipt${r.rejections > 1 ? "s" : ""} rejected by the owner first` : "",
+  ];
+  return parts.filter(Boolean).join("; ");
+}
 const STATUS: Record<string, string> = {
   paid: "Paid · receipt due",
   retired: "Paid · receipt in",
@@ -78,12 +98,12 @@ const csvCell = (v: unknown) => {
 export function recordsCsv(rows: RecordRow[], publicUrl: string, key: string): string {
   const head = [
     "id", "requested_utc", "paid_utc", "member", "member_wallet", "purpose", "category", "currency", "amount", "cost_usdt",
-    "status", "proof_amount", "change_owed", "closed_utc", "payment_tx", "retirement_tx", "proof_tx", "receipt_url",
+    "status", "proof_amount", "change_owed", "closed_utc", "payment_tx", "retirement_tx", "proof_tx", "receipt_url", "settled",
   ];
   const body = rows.map((r) => [
     r.id, iso(r.created_at), iso(r.paid_at), r.member, r.member_wallet, r.purpose, r.category, currency(cur(r)).name, r.amount,
-    r.usd_cost ?? "", STATUS[r.status] ?? r.status, r.receipt_amount ?? "", change(r) ?? "", iso(r.retired_at),
-    r.pay_tx ?? "", r.retire_tx ?? "", proofTx(r) ?? "", `${publicUrl}/slip/${key}/${r.id}`,
+    r.usd_cost ?? "", STATUS[r.status] ?? r.status, r.receipt_claimed ?? r.receipt_amount ?? "", change(r) ?? "", iso(r.retired_at),
+    r.pay_tx ?? "", r.retire_tx ?? "", proofTx(r) ?? "", `${publicUrl}/slip/${key}/${r.id}`, settledText(r),
   ]);
   return [head, ...body].map((row) => row.map(csvCell).join(",")).join("\n") + "\n";
 }
@@ -137,8 +157,11 @@ ${row("Requested", day(r.created_at))}
 ${row("Paid", r.paid_at ? `${day(r.paid_at)} · ${tx(r.pay_tx, "see the payment")}` : "")}
 ${reading?.kind === "returned"
   ? row("Spent", `Nothing: not needed after all. ${esc(r.member)} sent the whole ${m(r.amount)} back to the team wallet${r.receipt_ref?.startsWith("tx:") ? ` · ${tx(r.receipt_ref.slice(3), "see the return")}` : ""}`)
-  : row("Spent", r.receipt_amount != null ? `${m(r.receipt_amount)}${proof ? `<br>${proof}` : ""}` : r.status === "paid" ? "Waiting for the receipt" : "")}
-${row("Money to give back", reading?.kind === "returned" ? "None: returned in full" : ch != null ? (ch > 0 ? m(ch) : "None") : "")}
+  : r.pays_back
+    ? row("Spent", `Already spent: this pays back what ${esc(r.member)} paid out of pocket over advance #${r.pays_back}. Paid and closed in the same transaction.`)
+    : row("Spent", r.receipt_amount != null ? `${m(r.receipt_claimed ?? r.receipt_amount)}${r.receipt_claimed != null ? ` (the advance covered ${m(r.receipt_amount)})` : ""}${proof ? `<br>${proof}` : ""}` : r.status === "paid" ? "Waiting for the receipt" : r.status === "review" ? "Receipt with the owner" : "")}
+${row("Money to give back", reading?.kind === "returned" ? "None: returned in full" : r.settle === "forgiven" ? `None: ${m(r.settle_amount ?? 0)} left over, forgiven by the owner` : r.settle === "owed_to_member" ? `None. The team owes ${esc(r.member)} ${m(r.settle_amount ?? 0)}${r.paid_back_by ? `, paid back (#${r.paid_back_by})` : ""}` : ch != null ? (ch > 0 ? `${m(ch)}${r.settle === "owed" ? " (the owner's decision)" : ""}` : "None") : "")}
+${row("Owner's decisions", r.rejections ? `${r.rejections} receipt${r.rejections > 1 ? "s" : ""} rejected before this one was accepted` : r.settle ? "Receipt checked and accepted by the owner" : "")}
 ${row("Closed", r.retired_at ? `${day(r.retired_at)} · ${tx(r.retire_tx, "see the record", true)}` : "")}
 ${row("Note", r.note ? esc(r.note) : "")}
 </table>

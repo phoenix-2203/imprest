@@ -1,11 +1,15 @@
+import { CURRENCIES } from "./currencies.js";
 import { Bot, InlineKeyboard, type Context } from "grammy";
 import { existsSync, mkdirSync, writeFileSync, readFileSync } from "node:fs";
 import path from "node:path";
 import type { Address } from "viem";
 import { config } from "./config.js";
 import { erc20Abi, fromUnits, publicClient, TOKENS } from "./chain.js";
-import { ask, indicativeRate, decide, submitReceipt, decideReceipt, getRequest, retireWithTx, type Deps, type Outcome } from "./engine.js";
+import { ask, indicativeRate, decide, submitReceipt, decideReceipt, forgiveChange, payBack, getRequest, retireWithTx, type Deps, type Outcome } from "./engine.js";
 import { owedNow, owedByCurrency, scanChangeReturns } from "./onchain.js";
+import { txHashIn } from "./rules.js";
+import { interpret, looksLikeSeed, logAi, type Facts, type Intent } from "./ai.js";
+import { owedToMember } from "./onchain.js";
 import { sweep } from "./sweep.js";
 import { liveSweepDeps } from "./live.js";
 import { InputFile } from "grammy";
@@ -29,7 +33,13 @@ export function keyDaysLeft(b: Business): number | null {
   return Number.isFinite(exp) && exp > 0 ? Math.floor((exp - Date.now() / 1000) / 86400) : null;
 }
 
-export type BotHooks = { decide(id: number, approve: boolean): Promise<Outcome>; receipt(id: number, accept: boolean): Promise<Outcome> };
+export type ReceiptChoice = { spent?: number; remainder?: "owe" | "forgive" };
+export type BotHooks = {
+  decide(id: number, approve: boolean): Promise<Outcome>;
+  receipt(id: number, accept: boolean, opts?: ReceiptChoice): Promise<Outcome>;
+  payBack(id: number): Promise<Outcome>;
+  forgive(staffId: number, currency?: string): Promise<{ currency: string; amount: number }[]>;
+};
 
 export function makeBot(deps: Deps): Bot & { hooks: BotHooks } {
   const db = deps.db;
@@ -94,10 +104,21 @@ export function makeBot(deps: Deps): Bot & { hooks: BotHooks } {
     } else if (r.status === "failed") {
       await tellOwner(b, `Couldn't pay ${s.name} ${reqMoney(r, r.amount)} for ${r.purpose}: ${r.note ?? "unknown error"}`);
     } else if (r.status === "review") {
-      const kb = new InlineKeyboard().text(`Accept ${reqMoney(r, r.receipt_amount ?? 0)}`, `rcpt:${r.id}:y`).text("Reject", `rcpt:${r.id}:n`);
-      const caption = `${s.name}'s receipt for the ${reqMoney(r, r.amount)} ${r.purpose} advance needs you: ${r.review_reason ?? ""}${r.receipt_amount != null ? `\nThey say it was ${reqMoney(r, r.receipt_amount)}.` : ""}`;
+      // The owner settles it: what was spent, and what happens to any difference.
+      const said = r.receipt_amount;
+      const kb = new InlineKeyboard();
+      if (said == null) kb.text("Reject", `rcpt:${r.id}:n`);
+      else if (said < r.amount - 0.005) {
+        const rest = Math.round((r.amount - said) * 100) / 100;
+        kb.text(`Accept ${reqMoney(r, said)} · they owe ${reqMoney(r, rest)}`, `rcpt:${r.id}:y`).row()
+          .text(`Accept ${reqMoney(r, said)} · forgive ${reqMoney(r, rest)}`, `rcpt:${r.id}:f`).row()
+          .text("Reject", `rcpt:${r.id}:n`);
+      } else if (said > r.amount + 0.005) {
+        kb.text(`Accept ${reqMoney(r, said)} · we owe them ${reqMoney(r, Math.round((said - r.amount) * 100) / 100)}`, `rcpt:${r.id}:y`).row().text("Reject", `rcpt:${r.id}:n`);
+      } else kb.text(`Accept ${reqMoney(r, said)}`, `rcpt:${r.id}:y`).text("Reject", `rcpt:${r.id}:n`);
+      const caption = `${s.name}'s receipt for the ${reqMoney(r, r.amount)} ${r.purpose} advance needs you.\n${said != null ? `They say they spent ${reqMoney(r, said)}. ` : ""}${r.review_reason ?? ""}${said == null ? "\nNo amount: set one on the owner page, or reject it." : ""}\nOther amount? Open the owner page.`;
       if (b.owner_tg_id && r.receipt_path) {
-        await bot.api.sendPhoto(b.owner_tg_id, new InputFile(readFileSync(r.receipt_path)), { caption, reply_markup: r.receipt_amount != null ? kb : undefined }).catch(() => tellOwner(b, caption, kb));
+        await bot.api.sendPhoto(b.owner_tg_id, new InputFile(readFileSync(r.receipt_path)), { caption, reply_markup: kb }).catch(() => tellOwner(b, caption, kb));
       } else await tellOwner(b, caption, kb);
     } else if (r.status === "retired" && r.bill_json) {
       const token = (JSON.parse(r.receipt_reading ?? "{}") as { token?: string }).token;
@@ -222,18 +243,49 @@ export function makeBot(deps: Deps): Bot & { hooks: BotHooks } {
     return out;
   }
 
-  /** The owner's call on a doubtful receipt, from Telegram or the web. */
-  async function ownerDecidesReceipt(id: number, accept: boolean): Promise<Outcome> {
+  /** The owner's call on a receipt, from Telegram or the web: what was spent, and what happens to the difference. */
+  async function ownerDecidesReceipt(id: number, accept: boolean, opts: { spent?: number; remainder?: "owe" | "forgive" } = {}): Promise<Outcome> {
     const r = getRequest(deps, id);
     if (!r) return { ok: false, message: "No such request." };
-    const out = await decideReceipt(deps, id, accept);
+    const out = await decideReceipt(deps, id, accept, opts);
     const s = staffById(r.staff_id);
-    if (out.ok && s.tg_id)
-      await bot.api
-        .sendMessage(s.tg_id, accept ? `The owner accepted your receipt. ${out.message}` : `The owner rejected your receipt for ${reqMoney(r, r.amount)} ${r.purpose}. Send the right one.`)
-        .catch(() => {});
+    const after = out.request;
+    if (out.ok && s.tg_id) {
+      const text = !accept
+        ? `The owner rejected your receipt for the ${reqMoney(r, r.amount)} ${r.purpose} advance. It's still open: send the right receipt, or the payment's transaction hash.`
+        : after?.settle === "owed"
+          ? `The owner accepted your receipt at ${reqMoney(r, after.receipt_amount ?? 0)}. Please send back the ${reqMoney(r, after.settle_amount ?? 0)} change; new requests wait until it's back.`
+          : after?.settle === "forgiven"
+            ? `The owner accepted your receipt at ${reqMoney(r, after.receipt_amount ?? 0)} and forgave the ${reqMoney(r, after.settle_amount ?? 0)} left over. You owe nothing.`
+            : after?.settle === "owed_to_member"
+              ? `The owner accepted your ${reqMoney(r, after.receipt_claimed ?? 0)} receipt. The team owes you ${reqMoney(r, after.settle_amount ?? 0)}; you'll get it back here.`
+              : `The owner accepted your receipt. The ${reqMoney(r, r.amount)} advance is closed.`;
+      const o = accept && after?.settle === "owed" ? owedNow(db, s.id) : null;
+      await bot.api.sendMessage(s.tg_id, text, { reply_markup: o ? returnButton(s.invite_token, o.amount, o.currency) : undefined }).catch(() => {});
+    }
     await afterOutcome(out.request, out);
+    const b = business(r.business_id);
+    if (out.ok && after?.settle === "owed_to_member")
+      await tellOwner(b, `The team owes ${s.name} ${reqMoney(r, after.settle_amount ?? 0)} for the over-spend on ${r.purpose}.`, new InlineKeyboard().text(`Pay it back now`, `pb:${r.id}`));
     return out;
+  }
+
+  /** The owner pays a member back what an over-spent receipt left the team owing them. */
+  async function ownerPaysBack(id: number): Promise<Outcome> {
+    const r = getRequest(deps, id);
+    if (!r) return { ok: false, message: "No such request." };
+    const out = await payBack(deps, id);
+    const s = staffById(r.staff_id);
+    if (out.ok && s.tg_id) await bot.api.sendMessage(s.tg_id, `The team paid you back ${reqMoney(r, r.settle_amount ?? 0)} for the over-spend on ${r.purpose}.\n${tx(out.request?.pay_tx)}`, { link_preview_options: { is_disabled: true } }).catch(() => {});
+    return out;
+  }
+
+  /** The owner writes off change a member owes. */
+  async function ownerForgives(staffId: number, code?: string) {
+    const gone = forgiveChange(deps, staffId, code);
+    const s = staffById(staffId);
+    if (gone.length && s.tg_id) await bot.api.sendMessage(s.tg_id, `The owner forgave the ${gone.map((g) => money(g.currency, g.amount)).join(" and ")} change you owed. You owe nothing now.`).catch(() => {});
+    return gone;
   }
 
   bot.callbackQuery(/^dec:(\d+):(y|n)$/, async (ctx) => {
@@ -246,14 +298,27 @@ export function makeBot(deps: Deps): Bot & { hooks: BotHooks } {
     await ownerDecides(id, ctx.match[2] === "y");
   });
 
-  bot.callbackQuery(/^rcpt:(\d+):(y|n)$/, async (ctx) => {
+  bot.callbackQuery(/^rcpt:(\d+):(y|n|f)$/, async (ctx) => {
     const id = Number(ctx.match[1]);
     const r = getRequest(deps, id);
     const b = r && business(r.business_id);
     if (!r || !b || b.owner_tg_id !== String(ctx.from.id)) return ctx.answerCallbackQuery({ text: "Not yours to decide." });
-    await ctx.answerCallbackQuery({ text: ctx.match[2] === "y" ? "Retiring…" : "Rejected" });
+    const v = ctx.match[2];
+    await ctx.answerCallbackQuery({ text: v === "n" ? "Rejected" : "Closing it…" });
     await ctx.editMessageReplyMarkup().catch(() => {});
-    await ownerDecidesReceipt(id, ctx.match[2] === "y");
+    const out = await ownerDecidesReceipt(id, v !== "n", { remainder: v === "f" ? "forgive" : "owe" });
+    await ctx.reply(out.message + (out.request?.retire_tx && out.request.status === "retired" ? `\n${tx(out.request.retire_tx)}` : ""), { link_preview_options: { is_disabled: true } }).catch(() => {});
+  });
+
+  bot.callbackQuery(/^pb:(\d+)$/, async (ctx) => {
+    const id = Number(ctx.match[1]);
+    const r = getRequest(deps, id);
+    const b = r && business(r.business_id);
+    if (!r || !b || b.owner_tg_id !== String(ctx.from.id)) return ctx.answerCallbackQuery({ text: "Not yours to decide." });
+    await ctx.answerCallbackQuery({ text: "Paying back…" });
+    const out = await ownerPaysBack(id);
+    if (out.ok) await ctx.editMessageReplyMarkup().catch(() => {});
+    await ctx.reply(out.message + (out.request?.pay_tx ? `\n${tx(out.request.pay_tx)}` : ""), { link_preview_options: { is_disabled: true } }).catch(() => {});
   });
 
   async function saveReceipt(ctx: Context): Promise<{ file: string; bytes: Uint8Array }> {
@@ -302,55 +367,169 @@ export function makeBot(deps: Deps): Bot & { hooks: BotHooks } {
   bot.on("message:photo", async (ctx) => {
     const s = staffOf(ctx);
     if (!s) return ctx.reply("You're not on a team yet. Ask the owner for your invite link.");
+    const open = db.prepare("SELECT * FROM requests WHERE staff_id = ? AND status IN ('paid','review') ORDER BY paid_at ASC LIMIT 1").get(s.id) as PettyRequest | undefined;
+    if (!open) return ctx.reply("You have no open advance to prove. Ask for money first.", { reply_markup: menuFor(s) });
     const saved = await saveReceipt(ctx);
-    const n = Number((ctx.message.caption ?? "").replace(/[^\d.]/g, ""));
+    // A caption counts as the amount only when it is one ("5.40", "$5.40", "5.4 usdt"), not "invoice 702774".
+    const cap = (ctx.message.caption ?? "").replace(/,/g, "").match(/^\s*[^\d\s]{0,4}\s*(\d+(?:\.\d+)?)\s*[a-zA-Z₮$₦]{0,5}\s*$/);
+    const n = cap ? Number(cap[1]) : NaN;
+    if (n > 0 || !deps.readReceipt) {
+      await ctx.reply("Reading your receipt…");
+      return doReceipt(ctx, s, saved, n > 0 ? n : null);
+    }
     await ctx.reply("Reading your receipt…");
-    if (n > 0 || !deps.readReceipt) return doReceipt(ctx, s, saved, n > 0 ? n : null);
     const reading = await deps.readReceipt(saved.bytes).catch(() => null);
     const key = String(ctx.from!.id);
     pendingReceipts.set(key, { s, saved, reading, at: Date.now() });
+    // Ask what they spent from this advance: the whole of it, what we read (only if it's believable), or another amount.
     const amount = reading?.amount ?? null;
-    if (amount == null) {
-      pendingReceipts.get(key)!.typing = true;
-      return ctx.reply("I couldn't read the total on that receipt. Type the amount it shows (e.g. 1500).");
-    }
-    const details = [reading!.date, reading!.payee].filter(Boolean).join(" · ");
-    const p0 = (db.prepare("SELECT currency FROM requests WHERE staff_id = ? AND status IN ('paid','review') ORDER BY id DESC").get(s.id) as { currency: string | null } | undefined) ?? {};
-    return ctx.reply(`I read ${reqMoney(p0, amount)}${details ? ` · ${details}` : ""}. Is that the total on the receipt?`, {
-      reply_markup: new InlineKeyboard().text(`✅ Yes, ${reqMoney(p0, amount)}`, "rc:y").text("✏️ Different amount", "rc:n"),
-    });
+    const believable = amount != null && amount > 0 && amount <= open.amount * 3;
+    const kb = new InlineKeyboard().text(`The whole ${reqMoney(open, open.amount)}`, "rc:a").row();
+    if (believable && Math.abs(amount! - open.amount) > 0.005) kb.text(`${reqMoney(open, amount!)} (what I read)`, "rc:y").row();
+    kb.text("✏️ Another amount", "rc:n");
+    return ctx.reply(`How much did you spend from your ${reqMoney(open, open.amount)} advance (${open.purpose}), with tax and fees?`, { reply_markup: kb });
   });
 
-  bot.callbackQuery(/^rc:(y|n)$/, async (ctx) => {
+  bot.callbackQuery(/^rc:(y|n|a)$/, async (ctx) => {
     await ctx.answerCallbackQuery();
     await ctx.editMessageReplyMarkup().catch(() => {});
     const key = String(ctx.from.id);
     const p = pendingReceipts.get(key);
     if (!p || Date.now() - p.at > 15 * 60_000) return ctx.reply("That receipt timed out. Send the photo again.");
+    const open = db.prepare("SELECT * FROM requests WHERE staff_id = ? AND status IN ('paid','review') ORDER BY paid_at ASC LIMIT 1").get(p.s.id) as PettyRequest | undefined;
     if (ctx.match[1] === "n") {
       p.typing = true;
-      return ctx.reply("Type the amount on the receipt (e.g. 1500).");
+      return ctx.reply(`Type how much you spent, e.g. ${open && (open.currency ?? "cNGN") !== "cNGN" && open.amount < 1000 ? "5.40" : "1500"}.`);
     }
+    if (ctx.match[1] === "a") return judgeHeld(ctx, key, open?.amount ?? null);
     return judgeHeld(ctx, key, p.reading?.amount ?? null);
+  });
+
+  /** The AI is on for this team (key set, not switched off on the server or by the owner). */
+  const aiOn = (s: Staff) => (process.env.GROQ_API_KEY ? (process.env.AI_CHAT ?? "on") !== "off" && (business(s.business_id) as any).ai_chat !== 0 : false);
+
+  /** What the AI may know: this member's own situation, from the system. No other member, no keys, no links. */
+  function factsFor(s: Staff, waiting = false): Facts {
+    const b = business(s.business_id);
+    const v2 = b.version === 2;
+    const open = db.prepare("SELECT amount, currency, purpose FROM requests WHERE staff_id = ? AND status = 'paid' ORDER BY paid_at LIMIT 1").get(s.id) as any;
+    const rev = db.prepare("SELECT amount, currency, purpose FROM requests WHERE staff_id = ? AND status = 'review' LIMIT 1").get(s.id) as any;
+    const o = owedNow(db, s.id);
+    const them = owedToMember(db, s.id)[0];
+    const cur = memberCur(b, s);
+    return {
+      name: s.name.split(" ")[0],
+      team: b.name,
+      currency: cur,
+      currencies: v2 ? Object.keys(CURRENCIES) : ["cNGN"],
+      open: open ? { amount: open.amount, currency: open.currency ?? "cNGN", purpose: open.purpose } : null,
+      inReview: rev ? { amount: rev.amount, currency: rev.currency ?? "cNGN", purpose: rev.purpose } : null,
+      owes: o,
+      owedToThem: them ? { amount: them.amount, currency: them.currency } : null,
+      limits: { perRequest: s.per_request, daily: s.daily },
+      waitingForReceiptAmount: waiting,
+    };
+  }
+
+  /** Money asks understood by the AI, waiting for the member's Yes. */
+  const aiAsks = new Map<string, { amount: number; currency: string; purpose: string; at: number }>();
+
+  /** Turns an understood message into what the buttons would do. False: let the plain parser handle it. */
+  async function actOn(ctx: Context, s: Staff, it: Intent): Promise<boolean> {
+    const b = business(s.business_id);
+    const key = String(ctx.from!.id);
+    switch (it.action) {
+      case "ask": {
+        const cur = it.currency ?? memberCur(b, s);
+        aiAsks.set(key, { amount: it.amount, currency: cur, purpose: it.purpose, at: Date.now() });
+        await ctx.reply(`You want ${money(cur, it.amount)} for ${it.purpose}, paid in ${currency(cur).name}?`, {
+          reply_markup: new InlineKeyboard().text("✅ Yes, ask for it", "ai:y").text("✏️ No", "ai:n"),
+        });
+        return true;
+      }
+      case "spent": {
+        const rev = db.prepare("SELECT 1 FROM requests WHERE staff_id = ? AND status = 'review'").get(s.id);
+        if (rev) await ctx.reply("Your receipt is already with the owner. You'll hear back here.");
+        else await ctx.reply(`Got it: ${it.amount}. Send the photo of the receipt (put the amount as its caption), or paste the payment's transaction hash, and I'll check it against your advance.`);
+        return true;
+      }
+      case "return_all": {
+        const open = db.prepare("SELECT 1 FROM requests WHERE staff_id = ? AND status = 'paid'").get(s.id);
+        const url = returnAllUrl(s);
+        if (!open) await ctx.reply("You have no open advance to send back.", { reply_markup: menuFor(s) });
+        else await ctx.reply("Send the whole advance back to the team wallet here; it closes as returned in full.", url ? { reply_markup: new InlineKeyboard().url("↩️ Return it all", url) } : {});
+        return true;
+      }
+      case "return_change": {
+        const o = owedNow(db, s.id);
+        if (!o) await ctx.reply("You don't owe any change.", { reply_markup: menuFor(s) });
+        else await ctx.reply(`You owe ${money(o.currency, o.amount)} change.`, { reply_markup: returnButton(s.invite_token, o.amount, o.currency) });
+        return true;
+      }
+      case "limits":
+        await ctx.reply(await limitsText(s), { reply_markup: menuFor(s) });
+        return true;
+      case "history": {
+        const rows = db.prepare("SELECT amount, currency, purpose, status, created_at FROM requests WHERE staff_id = ? ORDER BY created_at DESC LIMIT 5").all(s.id) as any[];
+        const label: Record<string, string> = { paid: "open", retired: "closed", review: "receipt with the owner", pending_approval: "waiting for the owner", declined: "declined", failed: "not paid", approved: "approved" };
+        await ctx.reply(rows.length ? `Your last requests:\n${rows.map((r) => `• ${money(r.currency ?? "cNGN", r.amount)} ${r.purpose}: ${label[r.status] ?? r.status}`).join("\n")}` : "No requests yet.", { reply_markup: menuFor(s) });
+        return true;
+      }
+      case "help":
+      case "unclear":
+        await ctx.reply(it.reply, { reply_markup: menuFor(s) });
+        return true;
+    }
+  }
+
+  bot.callbackQuery(/^ai:(y|n)$/, async (ctx) => {
+    await ctx.answerCallbackQuery();
+    await ctx.editMessageReplyMarkup().catch(() => {});
+    const s = staffOf(ctx);
+    const key = String(ctx.from.id);
+    const a = aiAsks.get(key);
+    aiAsks.delete(key);
+    if (!s) return;
+    if (ctx.match[1] === "n" || !a || Date.now() - a.at > 10 * 60_000) return ctx.reply(a ? "OK, nothing asked. Type it again, or use the menu." : "That timed out. Ask again.", { reply_markup: menuFor(s) });
+    await ctx.replyWithChatAction("typing").catch(() => {});
+    // The same path as typing it: limits, approvals and the contract all apply.
+    const out = await ask(deps, s.id, `${a.amount} ${a.purpose}`, undefined, a.currency);
+    logAi(db, s.id, "confirm", `${a.amount} ${a.currency} ${a.purpose}`, "", a, `${out.ok ? "ok" : "refused"}: ${out.message.slice(0, 120)}`);
+    await ctx.reply(out.message + (out.request?.pay_tx ? `\n${tx(out.request.pay_tx)}` : ""), { link_preview_options: { is_disabled: true }, reply_markup: out.ok ? undefined : menuFor(s) });
+    await afterOutcome(out.request, out);
   });
 
   bot.on("message:text", async (ctx) => {
     const s = staffOf(ctx);
     if (!s) return ctx.reply("You're not on a team yet. Ask the owner for your invite link.");
-    const waiting = pendingReceipts.get(String(ctx.from.id));
-    if (waiting?.typing) {
-      const n = Number(ctx.message.text.replace(/[^\d.]/g, ""));
-      if (!(n > 0)) return ctx.reply("Type just the amount on the receipt, e.g. 1500.");
-      return judgeHeld(ctx, String(ctx.from.id), n);
-    }
-    const hash = ctx.message.text.trim().match(/^0x[0-9a-fA-F]{64}$/)?.[0];
+    // A transaction hash anywhere in the message (bare or in an explorer link) is proof of a spend, whatever
+    // else the member was in the middle of.
+    const hash = txHashIn(ctx.message.text);
     if (hash) {
+      pendingReceipts.delete(String(ctx.from.id));
       await ctx.replyWithChatAction("typing");
       const out = await retireWithTx(deps, s.id, hash as `0x${string}`);
       await ctx.reply(out.message + (out.request?.status === "retired" && out.request.retire_tx ? `\n${tx(out.request.retire_tx)}` : ""), { link_preview_options: { is_disabled: true } });
       return afterOutcome(out.request, out);
     }
+    // A recovery phrase is never read, stored or sent anywhere.
+    if (looksLikeSeed(ctx.message.text))
+      return ctx.reply("That looks like a wallet recovery phrase. Never share it with anyone, including Imprest. Delete that message now, and if anyone else saw it, move your money to a new wallet.");
+    const waiting = pendingReceipts.get(String(ctx.from.id));
+    if (waiting?.typing) {
+      const n = Number(ctx.message.text.replace(/,/g, "").match(/\d+(?:\.\d+)?/)?.[0] ?? NaN);
+      if (n > 0) return judgeHeld(ctx, String(ctx.from.id), n);
+      const it = await interpret(ctx.message.text, factsFor(s, true), { db, staffId: s.id });
+      if (it?.action === "spent") return judgeHeld(ctx, String(ctx.from.id), it.amount);
+      return ctx.reply("Type just the amount you spent, e.g. 1500 or 5.40.");
+    }
     if (await handleText(ctx, s, ctx.message.text)) return;
+    // The AI reads what they meant; the engine still checks everything, and money only moves after a Yes tap.
+    if (aiOn(s)) {
+      await ctx.replyWithChatAction("typing").catch(() => {});
+      const it = await interpret(ctx.message.text, factsFor(s), { db, staffId: s.id });
+      if (it && (await actOn(ctx, s, it))) return;
+    }
     const o = owedNow(db, s.id);
     const owed = o?.amount ?? 0;
     if (o && owed > 0) {
@@ -447,5 +626,5 @@ export function makeBot(deps: Deps): Bot & { hooks: BotHooks } {
   }
   setInterval(() => void tick(), 5 * 60_000);
   setTimeout(() => void tick(), 20_000);
-  return Object.assign(bot, { hooks: { decide: ownerDecides, receipt: ownerDecidesReceipt } });
+  return Object.assign(bot, { hooks: { decide: ownerDecides, receipt: ownerDecidesReceipt, payBack: ownerPaysBack, forgive: async (id: number, c?: string) => ownerForgives(id, c) } });
 }

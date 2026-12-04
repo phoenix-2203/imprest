@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { Business } from "./db.js";
 import { money } from "./currencies.js";
+import { settledText } from "./slip.js";
 
 export type BookLine = {
   id: number;
@@ -16,6 +17,12 @@ export type BookLine = {
   retired_at: number | null;
   pay_tx: string | null;
   retire_tx: string | null;
+  settle: string | null;
+  settle_amount: number | null;
+  receipt_claimed: number | null;
+  pays_back: number | null;
+  paid_back_by: number | null;
+  rejections: number | null;
 };
 
 export type Book = {
@@ -24,7 +31,7 @@ export type Book = {
   usd: boolean;
   month: string;
   lines: BookLine[];
-  totals: { advanced: number; spent: number; changeDue: number; unretired: number; unretiredCount: number };
+  totals: { advanced: number; spent: number; changeDue: number; forgiven: number; owedToMembers: number; unretired: number; unretiredCount: number };
   byCategory: Record<string, number>;
   byStaff: Record<string, number>;
 };
@@ -36,13 +43,14 @@ export function buildBook(db: DatabaseSync, b: Business, month: string): Book {
   end.setUTCMonth(end.getUTCMonth() + 1);
   const lines = db
     .prepare(
-      `SELECT r.id, r.paid_at, s.name AS staff, r.category, r.purpose, r.amount, r.currency, r.usd_cost, r.status, r.receipt_amount, r.retired_at, r.pay_tx, r.retire_tx
+      `SELECT r.id, r.paid_at, s.name AS staff, r.category, r.purpose, r.amount, r.currency, r.usd_cost, r.status, r.receipt_amount, r.retired_at, r.pay_tx, r.retire_tx,
+              r.settle, r.settle_amount, r.receipt_claimed, r.pays_back, r.paid_back_by, r.rejections
        FROM requests r JOIN staff s ON s.id = r.staff_id
        WHERE r.business_id = ? AND r.paid_at >= ? AND r.paid_at < ? AND r.status IN ('paid','retired') AND r.currency IS ${b.version === 2 ? "NOT NULL" : "NULL"}
        ORDER BY r.paid_at`,
     )
     .all(b.id, start, end.getTime() / 1000) as BookLine[];
-  const totals = { advanced: 0, spent: 0, changeDue: 0, unretired: 0, unretiredCount: 0 };
+  const totals = { advanced: 0, spent: 0, changeDue: 0, forgiven: 0, owedToMembers: 0, unretired: 0, unretiredCount: 0 };
   const byCategory: Record<string, number> = {};
   const byStaff: Record<string, number> = {};
   const usd = b.version === 2;
@@ -53,7 +61,11 @@ export function buildBook(db: DatabaseSync, b: Business, month: string): Book {
     if (l.status === "retired") {
       const spent = val(l, l.receipt_amount ?? 0);
       totals.spent += spent;
-      totals.changeDue += val(l, l.amount) - spent;
+      // Change the owner forgave isn't due back; it's shown on its own so nothing disappears from the book.
+      const left = val(l, l.amount) - spent;
+      if (l.settle === "forgiven") totals.forgiven += left;
+      else totals.changeDue += left;
+      if (l.settle === "owed_to_member" && !l.paid_back_by) totals.owedToMembers += val(l, l.settle_amount ?? 0);
       byCategory[l.category] = (byCategory[l.category] ?? 0) + spent;
       byStaff[l.staff] = (byStaff[l.staff] ?? 0) + spent;
     } else {
@@ -72,8 +84,8 @@ const csvCell = (v: unknown) => {
 
 export function bookCsv(book: Book): string {
   const head = book.usd
-    ? ["date", "member", "category", "purpose", "currency", "advanced", "receipt", "change", "status", "retired_on", "payment_tx", "retirement_tx", "cost_usdt"]
-    : ["date", "staff", "category", "purpose", "advanced_ngn", "receipt_ngn", "change_ngn", "status", "retired_on", "payment_tx", "retirement_tx"];
+    ? ["date", "member", "category", "purpose", "currency", "advanced", "receipt", "change", "status", "retired_on", "payment_tx", "retirement_tx", "cost_usdt", "settled"]
+    : ["date", "staff", "category", "purpose", "advanced_ngn", "receipt_ngn", "change_ngn", "status", "retired_on", "payment_tx", "retirement_tx", "settled"];
   const rows = book.lines.map((l) => [
     day(l.paid_at),
     l.staff,
@@ -81,13 +93,14 @@ export function bookCsv(book: Book): string {
     l.purpose,
     ...(book.usd ? [l.currency ?? ""] : []),
     l.amount,
-    l.receipt_amount ?? "",
-    l.status === "retired" ? l.amount - (l.receipt_amount ?? 0) : "",
+    l.receipt_claimed ?? l.receipt_amount ?? "",
+    l.status === "retired" ? (l.settle === "forgiven" ? 0 : l.amount - (l.receipt_amount ?? 0)) : "",
     l.status === "retired" ? "retired" : "open",
     day(l.retired_at),
     l.pay_tx ?? "",
     l.retire_tx ?? "",
     ...(book.usd ? [l.usd_cost ?? ""] : []),
+    settledText(l),
   ]);
   return [head, ...rows].map((r) => r.map(csvCell).join(",")).join("\n") + "\n";
 }
@@ -103,8 +116,8 @@ export function bookHtml(book: Book, csvHref: string): string {
   const rows = book.lines
     .map(
       (l) => `<tr><td>${day(l.paid_at)}</td><td>${esc(l.staff)}</td><td>${esc(l.category)}</td><td>${esc(l.purpose)}</td>
-      <td class=n>${own(l, l.amount)}${book.usd && l.currency !== "USDT" && l.usd_cost != null ? `<br><small style="color:#4a5a53">${total(l.usd_cost)}</small>` : ""}</td><td class=n>${l.receipt_amount != null ? own(l, l.receipt_amount) : ""}</td>
-      <td>${l.status === "retired" ? "Retired" : "<b>Open</b>"}</td><td>${link(l.pay_tx, "paid")} ${link(l.retire_tx, "retired")}</td></tr>`,
+      <td class=n>${own(l, l.amount)}${book.usd && l.currency !== "USDT" && l.usd_cost != null ? `<br><small style="color:#4a5a53">${total(l.usd_cost)}</small>` : ""}</td><td class=n>${l.receipt_amount != null ? own(l, l.receipt_claimed ?? l.receipt_amount) : ""}</td>
+      <td>${l.status === "retired" ? "Retired" : "<b>Open</b>"}${settledText(l) ? `<br><small style="color:#4a5a53">${esc(settledText(l))}</small>` : ""}</td><td>${link(l.pay_tx, "paid")} ${link(l.retire_tx, "retired")}</td></tr>`,
     )
     .join("");
   const list = (o: Record<string, number>) =>
@@ -135,7 +148,7 @@ th{font:600 11px "Geist Mono",monospace;letter-spacing:.06em;text-transform:uppe
 <div class=lh><div><small>Spending book · ${esc(book.month)}</small><h1>${esc(book.business)}</h1></div><div><a class=btn href="${esc(csvHref)}">Download CSV</a> <button type=button class=btn onclick="print()" style="border:0;cursor:pointer;font:inherit;font-weight:600;font-size:13px">Print</button></div></div>
 <p style="color:#4a5a53">Every payment and retirement is on Celo and linked below. Kept by Imprest.</p>
 <div class=k><div>Advanced<b>${total(t.advanced)}</b></div><div>Backed by proof<b>${total(t.spent)}</b></div>
-<div>Change due back<b>${total(t.changeDue)}</b></div><div>Still open<b>${total(t.unretired)}</b>${t.unretiredCount} advance(s)</div></div>
+<div>Change due back<b>${total(t.changeDue)}</b>${t.forgiven > 0 ? `${total(t.forgiven)} forgiven by the owner` : ""}</div>${t.owedToMembers > 0 ? `<div>Owed to members<b>${total(t.owedToMembers)}</b>over-spends to pay back</div>` : ""}<div>Still open<b>${total(t.unretired)}</b>${t.unretiredCount} advance(s)</div></div>
 <div class=cols><div><h3>By category</h3><ul>${list(book.byCategory)}</ul></div><div><h3>By ${book.usd ? "member" : "staff"}</h3><ul>${list(book.byStaff)}</ul></div></div>
 <table><thead><tr><th>Date</th><th>${book.usd ? "Member" : "Staff"}</th><th>Category</th><th>Purpose</th><th class=n>Advanced</th><th class=n>Receipt</th><th>Status</th><th>Onchain</th></tr></thead><tbody>${rows}</tbody></table>
 </body></html>`;

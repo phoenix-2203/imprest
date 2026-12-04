@@ -473,6 +473,81 @@ async function showReturns(me: any) {
   });
 }
 
+/** One line on how a closed advance was settled (members, owner and statements say the same thing). */
+function settleText(r: any, amt: (r: any, n: number) => string): string {
+  if (r.status === "retired" && r.receipt_amount === 0 && !r.settle) return "returned in full";
+  if (r.pays_back) return "paid back to the member";
+  const base = `receipt ${amt(r, r.receipt_claimed ?? r.receipt_amount)}`;
+  if (r.settle === "forgiven") return `${base} · ${amt(r, r.settle_amount)} forgiven`;
+  if (r.settle === "owed") return `${base} · ${amt(r, r.settle_amount)} owed by the member`;
+  if (r.settle === "owed_to_member") return `${base} · ${amt(r, r.settle_amount)} ${r.paid_back_by ? "paid back to" : "owed to"} the member`;
+  return base;
+}
+
+/** Receipt reviews (amount + what happens to the difference), pay-backs and forgiving change. */
+function wireSettling() {
+  const out = () => $("#needOut");
+  const post = async (path: string, body: unknown, btn: HTMLButtonElement) => {
+    btn.disabled = true;
+    out().className = "msg";
+    out().textContent = "Working…";
+    try {
+      const r = await api(path, { method: "POST", token: store.token, body: JSON.stringify(body) });
+      out().className = r.ok === false ? "msg bad" : "msg";
+      out().textContent = r.message ?? (r.forgiven ? "Forgiven." : "Done.");
+      setTimeout(render, 1800);
+    } catch (e: any) {
+      out().className = "msg bad";
+      out().textContent = e.message;
+      btn.disabled = false;
+    }
+  };
+  document.querySelectorAll<HTMLElement>(".imp-ow-rcpt").forEach((box) => {
+    const adv = Number(box.dataset.adv);
+    const code = box.dataset.cur!;
+    const m = (n: number) => money(code, Math.round(n * 100) / 100);
+    const input = box.querySelector<HTMLInputElement>(".rcptSpent")!;
+    const what = box.querySelector<HTMLElement>(".rcptWhat")!;
+    const btn = box.querySelector<HTMLButtonElement>("[data-accept]")!;
+    let remainder: "owe" | "forgive" = "owe";
+    const show = () => {
+      const n = Number(input.value);
+      if (!(input.value !== "" && n >= 0)) {
+        what.textContent = "Type what they spent.";
+        btn.disabled = true;
+        return;
+      }
+      btn.disabled = false;
+      if (n < adv - 0.005) {
+        const rest = adv - n;
+        what.innerHTML = `${esc(m(rest))} left over: <label><input type=radio name="rem${box.dataset.rid}" value=owe ${remainder === "owe" ? "checked" : ""}> they send it back</label> <label><input type=radio name="rem${box.dataset.rid}" value=forgive ${remainder === "forgive" ? "checked" : ""}> forgive it</label>`;
+        what.querySelectorAll<HTMLInputElement>("input[type=radio]").forEach((x) => (x.onchange = () => ((remainder = x.value as any), show())));
+        btn.textContent = `Accept ${m(n)} · ${remainder === "owe" ? `they owe ${m(rest)}` : `forgive ${m(rest)}`}`;
+      } else if (n > adv + 0.005) {
+        what.textContent = `More than the advance: the team will owe them ${m(n - adv)}.`;
+        btn.textContent = `Accept ${m(n)} · we owe them ${m(n - adv)}`;
+      } else {
+        what.textContent = "Closes the advance exactly.";
+        btn.textContent = `Accept ${m(n)}`;
+      }
+    };
+    input.oninput = show;
+    show();
+    btn.onclick = () => post(`/api/me/requests/${box.dataset.rid}/receipt`, { yes: true, spent: Number(input.value), remainder }, btn);
+  });
+  document.querySelectorAll<HTMLButtonElement>("[data-payback]").forEach((b) => (b.onclick = () => post(`/api/me/requests/${b.dataset.payback}/payback`, {}, b)));
+  document.querySelectorAll<HTMLButtonElement>("[data-forgive]").forEach((b) => {
+    b.onclick = () => {
+      if (b.dataset.sure !== "1") {
+        b.dataset.sure = "1";
+        b.textContent = "Tap again to forgive";
+        return;
+      }
+      void post(`/api/me/staff/${b.dataset.forgive}/forgive`, {}, b);
+    };
+  });
+}
+
 async function dashboardView(me: any) {
   const [usdt, cngn] = await Promise.all([TOKENS.USDT, TOKENS.cNGN].map((t) => pub.readContract({ address: t, abi: erc20, functionName: "balanceOf", args: [me.business.wallet] })));
   const celoBal = await pub.getBalance({ address: me.business.wallet });
@@ -501,6 +576,8 @@ async function dashboardView(me: any) {
   const paidToday = me.requests.filter((r: any) => (r.paid_at ?? 0) >= since).reduce((n: number, r: any) => n + cost(r), 0);
   const daysLeft = me.business.keyExpiry ? Math.floor((me.business.keyExpiry - Date.now() / 1000) / 86400) : null;
   const needs = me.requests.filter((r: any) => r.status === "pending_approval" || r.status === "review");
+  // Over-spends the owner accepted: the team owes the member, paid back with one tap.
+  const owedToThem = me.staff.flatMap((s: any) => (s.owedToThem ?? []).map((o: any) => ({ ...o, name: s.name })));
   const pct = floatCap > 0 ? Math.min(100, Math.round((paidToday / floatCap) * 100)) : 0;
   app.innerHTML = `
   <div class="imp-ow-head"><div><p class="imp-eyebrow" style="margin:0">Owner · <button type=button class=linkbtn id=rename aria-label="Rename the team">Rename</button></p><h1 id=teamName>${esc(me.business.name)}</h1>
@@ -529,19 +606,30 @@ async function dashboardView(me: any) {
       needs.length
         ? needs
             .map(
-              (r: any) => `<div class="imp-ow-need">
+              (r: any) =>
+                r.status === "review"
+                  ? `<div class="imp-ow-need imp-ow-rcpt" data-rid="${r.id}" data-adv="${r.amount}" data-cur="${esc(r.currency ?? (v2 ? "USDT" : "cNGN"))}">
+          <div><b>${esc(r.staff_name)} · receipt for the ${amt(r, r.amount)} advance</b> <span class=muted>${esc(r.purpose)}</span><br>
+          <span class="muted" style="font-size:.875rem">${r.receipt_amount != null ? `They say they spent <b>${amt(r, r.receipt_amount)}</b>. ` : ""}${esc(r.review_reason ?? "")} ${r.receipt_path ? `<a href="/receipt/${esc(store.token)}/${r.id}" target=_blank>See the photo</a>` : ""}${r.rejections ? ` · rejected ${r.rejections}× before` : ""}</span>
+          <div class=rcptform><label>Spent <input type=number step="0.01" min=0 class=rcptSpent value="${r.receipt_amount ?? ""}" aria-label="Amount spent"></label>
+            <span class=rcptWhat aria-live=polite></span></div></div>
+          <div class="imp-ow-need__btns"><button data-accept="${r.id}">Accept</button>
+          <button class=ghost data-no="${r.id}" data-what=receipt>Reject</button></div></div>`
+                  : `<div class="imp-ow-need">
           <div><b>${esc(r.staff_name)} · ${amt(r, r.amount)}</b>${dollars(r)} <span class=muted>${esc(r.purpose)}</span><br>
-          <span class="muted" style="font-size:.875rem">${
-            r.status === "review"
-              ? `Receipt to check: ${esc(r.review_reason ?? "")}${r.receipt_amount != null ? ` They say ${amt(r, r.receipt_amount)}.` : ""} ${r.receipt_path ? `<a href="/receipt/${esc(store.token)}/${r.id}" target=_blank>See the photo</a>` : ""}`
-              : `Above your ${cash(me.business.approvalOver)} approval amount.`
-          }</span></div>
-          <div class="imp-ow-need__btns"><button data-yes="${r.id}" data-what="${r.status === "review" ? "receipt" : "decision"}">${r.status === "review" ? `Accept ${r.receipt_amount != null ? amt(r, r.receipt_amount) : ""}` : `Approve ${amt(r, r.amount)}`}</button>
-          <button class=ghost data-no="${r.id}" data-what="${r.status === "review" ? "receipt" : "decision"}">${r.status === "review" ? "Reject" : "Decline"}</button></div></div>`,
+          <span class="muted" style="font-size:.875rem">Above your ${cash(me.business.approvalOver)} approval amount.</span></div>
+          <div class="imp-ow-need__btns"><button data-yes="${r.id}" data-what=decision>Approve ${amt(r, r.amount)}</button>
+          <button class=ghost data-no="${r.id}" data-what=decision>Decline</button></div></div>`,
             )
             .join("")
-        : `<p class=muted style="margin:0">Nothing waiting. Big requests and doubtful receipts show up here and on your Telegram.</p>`
+        : owedToThem.length ? "" : `<p class=muted style="margin:0">Nothing waiting. Big requests and receipt photos show up here and on your Telegram.</p>`
     }
+    ${owedToThem
+      .map(
+        (o: any) => `<div class="imp-ow-need"><div><b>The team owes ${esc(o.name)} ${esc(money(o.currency, o.amount))}</b> <span class=muted>over-spend on ${esc(o.purpose)}, accepted by you</span></div>
+          <div class="imp-ow-need__btns"><button data-payback="${o.requestId}">Pay it back now</button></div></div>`,
+      )
+      .join("")}
     <div id=needOut class=msg aria-live=polite></div>
   </div>
   <div class=card id=teamWallet>
@@ -554,6 +642,9 @@ async function dashboardView(me: any) {
     </div>
     <span class=muted style="font-size:.85rem">Rules contract: <a class=mono href="https://celoscan.io/address/${esc(me.business.policy)}" target=_blank>${short(me.business.policy)}</a></span>
   </div>
+  ${me.business.ai?.available ? `<div class=card><h2>AI helper</h2>
+    <p class=muted>Members can write to the Telegram bot in their own words ("I need 20 dollars for hosting", "it came to 5.40"). The AI only works out what they mean; every request still needs their Yes, your limits and your rules, and receipt photos still come to you. Their messages and receipt photos are read by Groq to do this.</p>
+    <label class=aiToggle><input type=checkbox id=aiChat ${me.business.ai.on ? "checked" : ""}> Use the AI helper for this team</label><div id=aiOut class=msg></div></div>` : ""}
   ${v2 ? `<div class=card id=returnsCard hidden><h2>Returned money</h2><div id=returnsBody></div><div id=returnsOut class=msg aria-live=polite></div></div>` : ""}
   <div class=card>
     <h2>Get approvals on Telegram</h2>
@@ -568,7 +659,7 @@ async function dashboardView(me: any) {
     ${me.staff
       .filter((s: any) => s.active)
       .map(
-        (s: any) => `<tr><td>${esc(s.name)}</td><td class=mono>${short(s.wallet)}</td>${v2 ? `<td>${esc(CURRENCIES[s.currency ?? "USDT"]?.name ?? s.currency)}</td>` : ""}<td>${cash(s.per_request)}</td><td>${cash(s.daily)}</td><td>${s.changeOwed > 0 ? `<b style="color:var(--warn)">${v2 ? money(s.currency ?? "USDT", s.changeOwed) : naira(s.changeOwed)}</b>` : "—"}</td>
+        (s: any) => `<tr><td>${esc(s.name)}</td><td class=mono>${short(s.wallet)}</td>${v2 ? `<td>${esc(CURRENCIES[s.currency ?? "USDT"]?.name ?? s.currency)}</td>` : ""}<td>${cash(s.per_request)}</td><td>${cash(s.daily)}</td><td>${(s.owed ?? []).length ? `<b style="color:var(--warn)">${(s.owed as any[]).map((o) => (v2 ? money(o.currency, o.amount) : naira(o.amount))).join(" + ")}</b> <button class="ghost sm" data-forgive="${s.id}">Forgive</button>` : "—"}</td>
         <td>${s.linked ? "linked · " : ""}<button class=ghost data-copy="${esc(s.inviteLink)}">Copy Telegram invite</button>
           <button class=ghost data-copy="${esc(location.origin + s.webLink)}">Copy web link</button></td>
         <td><button class=ghost data-edit='${esc(JSON.stringify({ name: s.name, wallet: s.wallet, per: s.per_request, day: s.daily, currency: s.currency }))}'>Edit limits</button>
@@ -593,7 +684,7 @@ async function dashboardView(me: any) {
     ${me.requests
       .map(
         (r: any) => `<tr><td>${new Date(r.created_at * 1000).toLocaleString("en-NG", { dateStyle: "short", timeStyle: "short" })}</td><td>${esc(r.staff_name)}</td>
-        <td>${esc(r.purpose)} <span class=muted>(${esc(r.category)})</span></td><td>${amt(r, r.amount)}${dollars(r)}${r.receipt_amount != null ? `<br><span class=muted>${r.status === "retired" && r.receipt_amount === 0 ? "returned in full" : `receipt ${amt(r, r.receipt_amount)}`}</span>` : ""}</td>
+        <td>${esc(r.purpose)} <span class=muted>(${esc(r.category)})</span></td><td>${amt(r, r.amount)}${dollars(r)}${r.receipt_amount != null ? `<br><span class=muted>${settleText(r, amt)}</span>` : ""}</td>
         <td><span class="pill ${esc(r.status)}">${esc(r.status.replace("_", " "))}</span></td>
         <td>${txLink(r.pay_tx, "paid")} ${txLink(r.retire_tx, "retired", true)} <a href="/slip/${esc(store.token)}/${r.id}" target=_blank>receipt</a> ${r.receipt_path ? `<a href="/receipt/${esc(store.token)}/${r.id}" target=_blank>photo</a>` : ""}</td></tr>`,
       )
@@ -640,6 +731,18 @@ async function dashboardView(me: any) {
 
   wireFunding(me.business.wallet, usdt, Number(celoBal) / 1e18);
   wireRename(me);
+  const aiBox = document.querySelector<HTMLInputElement>("#aiChat");
+  if (aiBox)
+    aiBox.onchange = async () => {
+      try {
+        await api("/api/me", { method: "PATCH", token: store.token, body: JSON.stringify({ aiChat: aiBox.checked }) });
+        $("#aiOut").className = "msg ok";
+        $("#aiOut").textContent = aiBox.checked ? "On. Members can write in their own words." : "Off. The bot uses its buttons and plain parser only.";
+      } catch (e: any) {
+        $("#aiOut").className = "msg bad";
+        $("#aiOut").textContent = e.message;
+      }
+    };
   if (v2) void showReturns(me);
   document.querySelectorAll<HTMLButtonElement>("[data-copy]").forEach((b) => {
     b.onclick = async () => {
@@ -766,6 +869,7 @@ async function dashboardView(me: any) {
       box.innerHTML = "<b>✓ On.</b> Staff see 📱 Buy airtime and 💡 Pay for light in /menu.";
     });
   })();
+  wireSettling();
   document.querySelectorAll<HTMLButtonElement>("[data-yes],[data-no]").forEach((btn) => {
     btn.onclick = async () => {
       const id = btn.dataset.yes ?? btn.dataset.no;

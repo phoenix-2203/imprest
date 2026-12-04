@@ -17,7 +17,7 @@ test("month book totals retired, change and open advances", () => {
   const b = db.prepare("SELECT * FROM businesses WHERE id = 1").get() as Business;
   const book = buildBook(db, b, "2026-12");
   assert.equal(book.lines.length, 2);
-  assert.deepEqual(book.totals, { advanced: 10500, spent: 7500, changeDue: 500, unretired: 2500, unretiredCount: 1 });
+  assert.deepEqual(book.totals, { advanced: 10500, spent: 7500, changeDue: 500, forgiven: 0, owedToMembers: 0, unretired: 2500, unretiredCount: 1 });
   assert.equal(book.byCategory.fuel, 7500);
   const csv = bookCsv(book);
   assert.match(csv, /"diesel, gen"/);

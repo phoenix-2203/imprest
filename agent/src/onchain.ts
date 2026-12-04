@@ -106,13 +106,15 @@ export function owedByCurrency(db: DatabaseSync, staffId: number): { currency: s
   if (row.version !== 2) {
     const due = (db.prepare("SELECT COALESCE(SUM(amount - receipt_amount),0) AS d FROM requests WHERE staff_id = ? AND status = 'retired' AND currency IS NULL").get(staffId) as { d: number }).d;
     const back = (db.prepare("SELECT COALESCE(SUM(amount),0) AS r FROM change_returns WHERE staff_id = ? AND currency IS NULL").get(staffId) as { r: number }).r;
-    const n = Math.max(0, Math.round((due - back) * 100) / 100);
+    const gone = (db.prepare("SELECT COALESCE(SUM(amount),0) AS f FROM change_forgiven WHERE staff_id = ? AND currency IS NULL").get(staffId) as { f: number }).f;
+    const n = Math.max(0, Math.round((due - back - gone) * 100) / 100);
     return n > 0 ? [{ currency: "cNGN", amount: n }] : [];
   }
   const due = db.prepare("SELECT currency, COALESCE(SUM(amount - receipt_amount),0) AS d FROM requests WHERE staff_id = ? AND status = 'retired' AND currency IS NOT NULL GROUP BY currency").all(staffId) as { currency: string; d: number }[];
   const back = new Map((db.prepare("SELECT currency, COALESCE(SUM(amount),0) AS r FROM change_returns WHERE staff_id = ? AND currency IS NOT NULL GROUP BY currency").all(staffId) as { currency: string; r: number }[]).map((x) => [x.currency, x.r]));
+  const gone = new Map((db.prepare("SELECT currency, COALESCE(SUM(amount),0) AS f FROM change_forgiven WHERE staff_id = ? AND currency IS NOT NULL GROUP BY currency").all(staffId) as { currency: string; f: number }[]).map((x) => [x.currency, x.f]));
   return due
-    .map((x) => ({ currency: x.currency, amount: Math.max(0, Math.round((x.d - (back.get(x.currency) ?? 0)) * 100) / 100) }))
+    .map((x) => ({ currency: x.currency, amount: Math.max(0, Math.round((x.d - (back.get(x.currency) ?? 0) - (gone.get(x.currency) ?? 0)) * 100) / 100) }))
     .filter((x) => x.amount > 0)
     .sort((a, b) => b.amount - a.amount);
 }
@@ -151,4 +153,11 @@ export async function recordReturnTx(db: DatabaseSync, b: Business, s: Staff, ha
   if (!ok) return 0;
   for (const [code, transfers] of byCurrency) total += recordReturns(db, b, s, hash, transfers, v2 ? code : null);
   return total;
+}
+
+/** What the team owes a member for receipts over their advance (accepted by the owner), not yet paid back. */
+export function owedToMember(db: DatabaseSync, staffId: number): { requestId: number; currency: string; amount: number; purpose: string }[] {
+  return (db.prepare("SELECT id, currency, settle_amount, purpose FROM requests WHERE staff_id = ? AND settle = 'owed_to_member' AND paid_back_by IS NULL AND settle_amount > 0 ORDER BY id").all(staffId) as any[]).map((r) => ({
+    requestId: r.id, currency: r.currency ?? "cNGN", amount: r.settle_amount, purpose: r.purpose,
+  }));
 }

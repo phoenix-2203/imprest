@@ -79,3 +79,13 @@ export function onchainId(businessWallet: string, requestRowId: number, createdA
 export function memoHash(staffWallet: string, amount: number, purpose: string, category: string): Hex {
   return keccak256(toHex(JSON.stringify({ staff: staffWallet.toLowerCase(), amount, purpose, category })));
 }
+
+/**
+ * A Celo transaction hash anywhere in a message: bare ("here is the hash 0x9d2d…") or inside an explorer link
+ * (celoscan.io/tx/0x…, explorer.celo.org/…/tx/0x…). Not part of a longer hex string (an address is 40 hex,
+ * a signature is longer).
+ */
+export function txHashIn(text: string): `0x${string}` | null {
+  const m = text.match(/(?<![0-9a-fA-F])0x[0-9a-fA-F]{64}(?![0-9a-fA-F])/);
+  return m ? (m[0].toLowerCase() as `0x${string}`) : null;
+}

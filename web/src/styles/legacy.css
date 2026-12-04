@@ -70,3 +70,13 @@
 /* returned money waiting to go back to USD₮ */
 .imp-legacy .returnslist { list-style: none; padding: 0; margin: 0.5rem 0; display: grid; gap: 0.4rem; }
 .imp-legacy .returnslist li { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; }
+/* receipt review: the amount, and what happens to the difference */
+.imp-legacy .rcptform { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.9rem; margin-top: 0.5rem; font-size: 0.9rem; }
+.imp-legacy .rcptform input[type=number] { width: 7.5rem; display: inline-block; margin-left: 0.35rem; }
+.imp-legacy .rcptform label { display: inline-flex; align-items: center; gap: 0.3rem; margin: 0; }
+.imp-legacy button.sm { padding: 0.2rem 0.6rem; min-height: 0; font-size: 0.8rem; margin-left: 0.3rem; }
+.imp-legacy .rcptform input[type=radio] { width: auto; height: auto; min-height: 0; margin: 0; padding: 0; accent-color: var(--green-700); flex: none; }
+.imp-legacy .rcptform .rcptWhat { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.3rem 0.8rem; }
+.imp-legacy .rcptform .rcptWhat label { white-space: nowrap; font-size: 0.9rem; }
+.imp-legacy .aiToggle { display: inline-flex; align-items: center; gap: 0.5rem; font-weight: 600; margin: 0.3rem 0; }
+.imp-legacy .aiToggle input { width: auto; height: auto; min-height: 0; margin: 0; accent-color: var(--green-700); }

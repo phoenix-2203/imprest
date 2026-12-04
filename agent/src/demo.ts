@@ -84,15 +84,15 @@ export async function fiddle(which: FiddleCase): Promise<FiddleStep[]> {
     steps.push(await say("15 taxi to the venue"));
   } else if (which === "dup") {
     steps.push(await say("40 team lunch"));
-    steps.push(await receipt(deps, "$38.50", "📷 receipt"));
+    steps.push(await receipt(deps, "$40.00", "📷 receipt"));
     steps.push(await say("30 team lunch"));
-    steps.push(await receipt(deps, "$38.50", "📷 the same receipt again"));
+    steps.push(await receipt(deps, "$40.00", "📷 the same receipt again"));
   } else if (which === "stranger") {
     db.prepare("INSERT INTO staff (business_id, name, wallet, per_request, daily, invite_token, currency) VALUES (1, 'Stranger', '0x00000000000000000000000000000000000bad01', 50, 120, 'x', 'USDT')").run();
     steps.push(await say("40 team lunch", 2));
   } else {
     steps.push(await say("40 team lunch"));
-    steps.push(await receipt(deps, "$38.50", "📷 receipt"));
+    steps.push(await receipt(deps, "$40.00", "📷 receipt"));
   }
   db.close();
   return steps;

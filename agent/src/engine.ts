@@ -8,7 +8,7 @@ import { judge, referenceIn, fingerprint, type Reading } from "./receipt.js";
 import { describeBill, type Bill, type BillReceipt } from "./bills.js";
 import { CURRENCIES, PRESETS, currency, detectCurrency, limitMoney, reqMoney, money, units } from "./currencies.js";
 import { teamAbi } from "./chain.js";
-import { recordReturns } from "./onchain.js";
+import { owedByCurrency, owedToMember, recordReturns } from "./onchain.js";
 
 /** What the engine needs from the outside world; swapped for fakes in tests. */
 export type Deps = {
@@ -80,6 +80,9 @@ export async function ask(d: Deps, staffId: number, text: string, category?: Cat
   };
   // v2 teams: the member is paid in their own currency; every limit is in USD₮, so price it first.
   const v2 = b.version === 2;
+  // Change owed (from a receipt the owner settled, or an under-spent receipt) has to come back first.
+  const owes = owedByCurrency(d.db, s.id)[0];
+  if (owes) return { ok: false, message: `You owe ${money(owes.currency, owes.amount)} change from an earlier advance. Send it back first (Return button), or ask the owner to forgive it.` };
   const chosen = payIn && CURRENCIES[payIn] ? payIn : detectCurrency(text);
   const cur = v2 ? (chosen ?? s.currency ?? "USDT") : "cNGN";
   let costUsd = parsed.amount;
@@ -285,7 +288,7 @@ export async function payBill(d: Deps, requestId: number): Promise<Outcome> {
 /** Quotes taken when a request was checked, reused to pay it (request id → quote). */
 const heldQuotes = new Map<number, FirmQuote>();
 
-export async function payTeam(d: Deps, requestId: number): Promise<Outcome> {
+export async function payTeam(d: Deps, requestId: number, opts: { closeWith?: Hex } = {}): Promise<Outcome> {
   const r = getRequest(d, requestId)!;
   const b = getBusiness(d, r.business_id);
   const s = getStaff(d, r.staff_id);
@@ -308,10 +311,17 @@ export async function payTeam(d: Deps, requestId: number): Promise<Outcome> {
       calls.push(...conversionCalls(q, TOKENS.USDT));
     }
     calls.push({ to: team, data: encodeFunctionData({ abi: teamAbi, functionName: "advance", args: [r.onchain_id as Hex, s.wallet as Address, c.address, amount, maxUsd, r.memo as Hex] }), value: 0n });
+    // A pay-back is already spent (the member paid it out of pocket): close it in the same batch, against the same receipt.
+    if (opts.closeWith) calls.push({ to: team, data: encodeFunctionData({ abi: teamAbi, functionName: "retire", args: [r.onchain_id as Hex, amount, opts.closeWith] }), value: 0n });
     const tx = await d.run(b, calls);
     if (q) await d.reportSwap(q, tx);
     const cost = q ? fromUnits(q.takerPays) : fromUnits(amount);
     d.db.prepare("UPDATE requests SET status = 'paid', pay_tx = ?, paid_at = ?, usd_cost = ? WHERE id = ?").run(tx, now(), cost, requestId);
+    if (opts.closeWith) {
+      d.db.prepare("UPDATE requests SET status = 'retired', retire_tx = ?, retired_at = ?, receipt_amount = ?, receipt_hash = ? WHERE id = ?").run(tx, now(), r.amount, opts.closeWith, requestId);
+      logTx(d, tx, b.id, "disburse", `${money(cur, r.amount)} ${r.purpose} (paid back and closed in the same transaction)`, s.wallet);
+      return { ok: true, message: `Sent ${money(cur, r.amount)} ${c.name}: ${r.purpose}.`, request: getRequest(d, requestId) };
+    }
     logTx(d, tx, b.id, "disburse", `${money(cur, r.amount)} ${r.category}: ${r.purpose}`, s.wallet);
     return {
       ok: true,
@@ -349,6 +359,7 @@ export async function submitReceipt(d: Deps, staffId: number, receipt: Uint8Arra
   if (!r) return { ok: false, message: "You have no open advance to retire." };
   if (!d.readReceipt) {
     if (claimed == null) return { ok: false, message: "Add the amount on the receipt as the caption, e.g. 7500." };
+    if (Math.abs(claimed - r.amount) > 0.005) return toOwner(d, r, receiptPath, claimed, "No receipt reader is running, so the owner checks it.");
     return retire(d, staffId, receipt, claimed, receiptPath);
   }
   const reading = await d.readReceipt(receipt);
@@ -362,24 +373,97 @@ export async function submitReceipt(d: Deps, staffId: number, receipt: Uint8Arra
   d.db.prepare("UPDATE requests SET receipt_reading = ?, receipt_path = ?, receipt_ref = ? WHERE id = ?").run(JSON.stringify(stored), receiptPath, ref, r.id);
   const verdict = judge(reading, { amount: r.amount, paidAt: r.paid_at ?? r.created_at }, claimed, text, (n) => reqMoney(r, n));
   if (verdict.action === "reject") return { ok: false, message: verdict.message, request: getRequest(d, r.id) };
-  if (verdict.action === "review") {
-    d.db.prepare("UPDATE requests SET status = 'review', review_reason = ?, receipt_amount = ? WHERE id = ?").run(verdict.reason, verdict.spent, r.id);
-    return { ok: true, message: `${verdict.reason} I've sent it to the owner to check.`, request: getRequest(d, r.id) };
-  }
+  if (verdict.action === "review") return toOwner(d, r, receiptPath, verdict.spent, verdict.reason);
   return retire(d, staffId, receipt, verdict.spent, receiptPath, r.id);
 }
 
-/** The owner accepts or rejects a receipt the agent wasn't sure about. */
-export async function decideReceipt(d: Deps, requestId: number, accept: boolean): Promise<Outcome> {
+/** Puts a receipt in front of the owner (with what the member says they spent) and tells the member so. */
+function toOwner(d: Deps, r: PettyRequest, receiptPath: string, spent: number | null, reason: string): Outcome {
+  d.db.prepare("UPDATE requests SET status = 'review', review_reason = ?, receipt_amount = ?, receipt_path = COALESCE(NULLIF(?, ''), receipt_path) WHERE id = ?").run(reason, spent, receiptPath, r.id);
+  const said = spent != null ? ` for ${reqMoney(r, spent)}` : "";
+  return { ok: true, message: `Got your receipt${said}. I've sent it to the owner to check; you'll hear back here.`, request: getRequest(d, r.id) };
+}
+
+/**
+ * The owner settles a receipt the agent sent them. Reject: the advance stays open (counted, for the record).
+ * Accept at `spent` (default: what the member said):
+ *  - less than the advance: the rest is change the member owes (`remainder: "owe"`, the default), or the
+ *    owner forgives it (`"forgive"`); either way the chain records what was really spent.
+ *  - more than the advance: the advance closes as fully spent and the extra is owed to the member, paid back
+ *    with payBack().
+ */
+export async function decideReceipt(d: Deps, requestId: number, accept: boolean, opts: { spent?: number; remainder?: "owe" | "forgive" } = {}): Promise<Outcome> {
   const r = getRequest(d, requestId);
   if (!r || r.status !== "review") return { ok: false, message: "That receipt isn't waiting for a decision." };
+  const record = (decision: string, spent: number | null, settle: string | null, amount: number | null, note: string | null = null) =>
+    d.db.prepare("INSERT INTO receipt_decisions (business_id, request_id, decision, spent, settle, settle_amount, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(r.business_id, r.id, decision, spent, settle, amount, note, now());
   if (!accept) {
-    d.db.prepare("UPDATE requests SET status = 'paid', review_reason = NULL WHERE id = ?").run(requestId);
+    d.db.prepare("UPDATE requests SET status = 'paid', review_reason = NULL, receipt_amount = NULL, rejections = COALESCE(rejections, 0) + 1 WHERE id = ?").run(requestId);
+    record("rejected", r.receipt_amount, null, null, r.review_reason);
     return { ok: true, message: "Receipt rejected. The advance stays open.", request: getRequest(d, requestId) };
   }
-  if (r.receipt_amount == null) return { ok: false, message: "No amount to accept on that receipt." };
-  const bytes = new TextEncoder().encode(r.receipt_reading ?? String(r.id));
-  return retire(d, r.staff_id, bytes, Math.min(r.receipt_amount, r.amount), r.receipt_path ?? "", r.id);
+  const spent = Math.round((opts.spent ?? r.receipt_amount ?? NaN) * 100) / 100;
+  if (!(spent >= 0)) return { ok: false, message: "Say how much the receipt is for." };
+  const bytes = new TextEncoder().encode(`${r.receipt_reading ?? ""}|${r.receipt_path ?? ""}|${r.id}`);
+  if (spent > r.amount + 0.005) {
+    // Over-spend: the advance is fully spent on chain; the extra is owed to the member.
+    const over = Math.round((spent - r.amount) * 100) / 100;
+    const out = await retire(d, r.staff_id, bytes, r.amount, r.receipt_path ?? "", r.id);
+    if (!out.ok) return out;
+    d.db.prepare("UPDATE requests SET settle = 'owed_to_member', settle_amount = ?, receipt_claimed = ? WHERE id = ?").run(over, spent, r.id);
+    if (out.request?.retire_tx) d.db.prepare("UPDATE txlog SET detail = ? WHERE hash = ?").run(`${reqMoney(r, spent)} receipt for a ${reqMoney(r, r.amount)} advance, accepted by the owner: ${reqMoney(r, over)} owed to the member`, out.request.retire_tx);
+    record("accepted", spent, "owed_to_member", over);
+    return { ...out, message: `Accepted. The ${reqMoney(r, r.amount)} advance is closed and the team owes ${reqMoney(r, over)} back.`, request: getRequest(d, r.id) };
+  }
+  const out = await retire(d, r.staff_id, bytes, spent, r.receipt_path ?? "", r.id);
+  if (!out.ok) return out;
+  const rest = Math.round((r.amount - spent) * 100) / 100;
+  if (rest > 0) {
+    const forgive = opts.remainder === "forgive";
+    d.db.prepare("UPDATE requests SET settle = ?, settle_amount = ? WHERE id = ?").run(forgive ? "forgiven" : "owed", rest, r.id);
+    if (forgive) d.db.prepare("INSERT INTO change_forgiven (business_id, staff_id, currency, amount, request_id, created_at) VALUES (?, ?, ?, ?, ?, ?)").run(r.business_id, r.staff_id, getBusiness(d, r.business_id).version === 2 ? (r.currency ?? "USDT") : null, rest, r.id, now());
+    if (out.request?.retire_tx)
+      d.db.prepare("UPDATE txlog SET detail = ? WHERE hash = ?").run(`${reqMoney(r, spent)} of ${reqMoney(r, r.amount)}, accepted by the owner: ${reqMoney(r, rest)} ${forgive ? "forgiven" : "owed back by the member"}`, out.request.retire_tx);
+    record("accepted", spent, forgive ? "forgiven" : "owed", rest);
+    return { ...out, message: forgive ? `Accepted at ${reqMoney(r, spent)}. The ${reqMoney(r, rest)} left over is forgiven; nothing is owed.` : `Accepted at ${reqMoney(r, spent)}. ${reqMoney(r, rest)} change is owed back to the team.`, request: getRequest(d, r.id) };
+  }
+  record("accepted", spent, null, null);
+  return { ...out, message: `Accepted. The ${reqMoney(r, r.amount)} advance is closed.`, request: getRequest(d, r.id) };
+}
+
+/** The owner writes off change a member owes (all of it, or one currency's). Returns what was forgiven. */
+export function forgiveChange(d: Deps, staffId: number, code?: string): { currency: string; amount: number }[] {
+  const s = getStaff(d, staffId);
+  const v2 = getBusiness(d, s.business_id).version === 2;
+  const owed = owedByCurrency(d.db, staffId).filter((o) => !code || o.currency === code);
+  for (const o of owed)
+    d.db.prepare("INSERT INTO change_forgiven (business_id, staff_id, currency, amount, request_id, created_at) VALUES (?, ?, ?, ?, NULL, ?)").run(s.business_id, staffId, v2 ? o.currency : null, o.amount, now());
+  return owed;
+}
+
+/**
+ * Pays a member back what an over-spent receipt left the team owing them: a payout through the team contract,
+ * inside their limits, closed in the same batch against the same receipt (so it never sits as an open advance).
+ */
+export async function payBack(d: Deps, requestId: number): Promise<Outcome> {
+  const orig = getRequest(d, requestId);
+  if (!orig || orig.settle !== "owed_to_member" || orig.paid_back_by || !(orig.settle_amount! > 0)) return { ok: false, message: "Nothing is owed to the member on that one." };
+  const b = getBusiness(d, orig.business_id);
+  if (b.version !== 2 || !b.policy || !b.session_json) return { ok: false, message: "Paying members back needs a team with the agent switched on." };
+  const s = getStaff(d, orig.staff_id);
+  const limits = await d.readLimits(b.policy as Address, s.wallet as Address);
+  if (limits && limits.openAdvances >= limits.maxOpen) return { ok: false, message: `${s.name} has an advance open. Pay them back once it's closed.` };
+  const cur = orig.currency ?? "USDT";
+  const amount = orig.settle_amount!;
+  const memo = keccak256(toHex(`payback:${orig.id}`));
+  const info = d.db
+    .prepare("INSERT INTO requests (business_id, staff_id, amount, purpose, category, status, onchain_id, memo, created_at, currency, pays_back) VALUES (?, ?, ?, ?, ?, 'approved', ?, ?, ?, ?, ?)")
+    .run(b.id, s.id, amount, `Paid back: over-spend on ${orig.purpose}`, orig.category, keccak256(toHex(`payback:${orig.id}:${Date.now()}`)), memo, now(), cur, orig.id);
+  const id = Number(info.lastInsertRowid);
+  const out = await payTeam(d, id, { closeWith: (orig.receipt_hash ?? keccak256(toHex(`receipt:${orig.id}`))) as Hex });
+  if (!out.ok) return out;
+  d.db.prepare("UPDATE requests SET paid_back_by = ? WHERE id = ?").run(id, orig.id);
+  return { ...out, message: `Paid ${s.name} back ${reqMoney(orig, amount)} for the over-spend on ${orig.purpose}.`, request: getRequest(d, id) };
 }
 
 export async function retire(d: Deps, staffId: number, receipt: Uint8Array, spent: number, receiptPath: string, requestId?: number): Promise<Outcome> {

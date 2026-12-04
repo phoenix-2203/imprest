@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { readPhoto, type PhotoReading } from "./ai.js";
 
 const run = promisify(execFile);
 
@@ -205,8 +206,21 @@ export function parseReading(reply: string, text: string): Reading {
   };
 }
 
-export async function readReceipt(bytes: Uint8Array, complete = buyCompletion): Promise<Reading & { text: string }> {
-  const text = await ocr(bytes);
+/** PNG, WebP or (default) JPEG, from the file's first bytes. */
+const mimeOf = (b: Uint8Array) => (b[0] === 0x89 && b[1] === 0x50 ? "image/png" : b[0] === 0x52 && b[1] === 0x49 && b[8] === 0x57 ? "image/webp" : "image/jpeg");
+
+/**
+ * Reads a receipt photo. With a Groq key, a vision model looks at the image itself first (it tells a total from an
+ * invoice number); the text is still read on this machine, for the receipt's reference and the duplicate check.
+ * Without one (or if it fails), the text is read and a model picks the total from it, paid per call over x402.
+ * Either way the reading is a hint: only a receipt for exactly the advance closes it without the owner.
+ */
+export async function readReceipt(bytes: Uint8Array, complete = buyCompletion, photo: (b: Uint8Array, mime: string) => Promise<PhotoReading | null> = (b, m) => readPhoto(b, m)): Promise<Reading & { text: string }> {
+  const [text, seen] = await Promise.all([ocr(bytes), photo(bytes, mimeOf(bytes)).catch(() => null)]);
+  if (seen?.amount != null) {
+    console.log(`[receipt] read by Groq vision: ${seen.amount} ${seen.currency ?? ""}`);
+    return { amount: seen.amount, date: seen.date ?? dateFromText(text), payee: seen.payee, kind: seen.kind, source: "llm", text };
+  }
   let reply = "";
   try {
     if (process.env.RECEIPT_MODEL !== "off") reply = await complete(readingPrompt(text));
@@ -243,18 +257,22 @@ export function evidenceScore(text: string, reading: Reading): number {
 
 export function judge(reading: Reading, advance: { amount: number; paidAt: number }, claimed: number | null, text = "", fmt: (n: number) => string = naira): Verdict {
   const r = reading.amount;
-  if (r == null) return { action: "review", reason: "I couldn't read an amount on the receipt.", spent: claimed };
-  if (claimed != null && Math.abs(claimed - r) > Math.max(1, r * 0.01))
-    return { action: "reject", message: `The receipt shows ${fmt(r)}, not ${fmt(claimed)}. Send the receipt for this advance, or the right amount.` };
-  if (r > advance.amount + 0.5)
-    return { action: "reject", message: `That receipt is for ${fmt(r)}, more than your ${fmt(advance.amount)} advance. Send the receipt for what you bought with this advance.` };
-  if (reading.kind === "other") return { action: "review", reason: "This doesn't look like a receipt or transfer.", spent: r };
-  if (text && evidenceScore(text, reading) < 3)
-    return { action: "review", reason: "The photo has the amount but little else a receipt would show (shop, date, reference).", spent: r };
-  if (!reading.date) return { action: "review", reason: "I couldn't find a date on the receipt.", spent: r };
-  {
-    const paidDay = new Date(advance.paidAt * 1000).toISOString().slice(0, 10);
-    if (reading.date < paidDay) return { action: "review", reason: `The receipt is dated ${reading.date}, before the advance was paid (${paidDay}).`, spent: r };
-  }
+  // What the member says they spent wins over our reading for the owner's question; our reading is a hint.
+  const said = claimed ?? r;
+  const hint = r != null ? ` I read ${fmt(r)} on it${claimed != null && Math.abs(claimed - r) > Math.max(0.01, r * 0.01) ? `; they say ${fmt(claimed)}` : ""}.` : " I couldn't read an amount on it.";
+  // A photo can't prove a payment by itself: it closes an advance on its own only when everything lines up
+  // exactly (the amount is the whole advance, the member agrees, a date after the advance, and the look of a
+  // real receipt). Anything else goes to the owner, who settles it; the member is never refused over our reading.
+  if (r == null) return { action: "review", reason: `They sent a receipt.${hint}`, spent: claimed };
+  const matchesMember = claimed == null || Math.abs(claimed - r) <= Math.max(0.01, r * 0.01);
+  const exact = Math.abs(r - advance.amount) <= Math.max(0.01, advance.amount * 0.005);
+  if (!matchesMember) return { action: "review", reason: `The amount on the receipt isn't clear.${hint}`, spent: said };
+  if (r > advance.amount + 0.005) return { action: "review", reason: `It's for more than the ${fmt(advance.amount)} advance.${hint}`, spent: r };
+  if (!exact) return { action: "review", reason: `It's for less than the ${fmt(advance.amount)} advance.${hint}`, spent: r };
+  if (reading.kind === "other") return { action: "review", reason: `It doesn't look like a receipt or transfer.${hint}`, spent: r };
+  if (text && evidenceScore(text, reading) < 3) return { action: "review", reason: `It has the amount but little else a receipt shows (shop, date, reference).${hint}`, spent: r };
+  if (!reading.date) return { action: "review", reason: `I couldn't find a date on it.${hint}`, spent: r };
+  const paidDay = new Date(advance.paidAt * 1000).toISOString().slice(0, 10);
+  if (reading.date < paidDay) return { action: "review", reason: `It's dated ${reading.date}, before the advance was paid (${paidDay}).${hint}`, spent: r };
   return { action: "retire", spent: r, note: `${reading.kind}${reading.payee ? ` · ${reading.payee}` : ""}${reading.date ? ` · ${reading.date}` : ""}` };
 }

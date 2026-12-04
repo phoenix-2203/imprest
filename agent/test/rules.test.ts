@@ -26,3 +26,15 @@ test("checks mirror the contract", () => {
   assert.equal(check(8000, { ...base, floatLeft: 5000 }, 10000).ok, false);
   assert.equal(check(8000, { ...base, active: false }, 10000).ok, false);
 });
+
+import { txHashIn } from "../src/rules.js";
+
+test("a transaction hash is found anywhere in a message, bare or in an explorer link", () => {
+  const h = "0x9d2d459c3bb44ea2d9705e75bfdc2e3fc1abe946a79a729af41c54fcddfb5d05";
+  assert.equal(txHashIn(`Here is the hash\n\n${h}`), h);
+  assert.equal(txHashIn(`https://celoscan.io/tx/${h}`), h);
+  assert.equal(txHashIn(`https://explorer.celo.org/mainnet/tx/${h.toUpperCase().replace("0X", "0x")}?tab=logs`), h);
+  assert.equal(txHashIn("send to 0x2aD342e0E8BcEAA2e4E31A29250b0b5800de52a0"), null); // an address isn't a hash
+  assert.equal(txHashIn(`${h}ab`), null); // part of something longer
+  assert.equal(txHashIn("5.4 usdt"), null);
+});

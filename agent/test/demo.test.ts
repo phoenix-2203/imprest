@@ -15,6 +15,6 @@ test("the fiddle demo refuses for the real reasons and never leaks a transaction
   assert.match(stranger[0].reply, /not on this team's list/);
   const fair = await fiddle("fair");
   assert.equal(fair[1].status, "retired");
-  assert.match(fair[1].reply, /\$1\.50 change/);
+  assert.match(fair[1].reply, /Retired\. Thank you/);
   assert.doesNotMatch(JSON.stringify([over, open, dup, stranger, fair]), /0x0{20}/);
 });

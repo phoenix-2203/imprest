@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { decodeFunctionData, type Hex } from "viem";
 import { openDb, now } from "../src/db.js";
 import { owedByCurrency, changeOwed } from "../src/onchain.js";
-import { ask, askBill, decide, retire, submitReceipt, decideReceipt, plainReason, retireWithTx, type Deps } from "../src/engine.js";
+import { forgiveChange, payBack, ask, askBill, decide, retire, submitReceipt, decideReceipt, plainReason, retireWithTx, type Deps } from "../src/engine.js";
 import { policyAbi, teamAbi, TEXTILE_REACTOR } from "../src/chain.js";
 import type { Call } from "../src/textile.js";
 
@@ -102,9 +102,9 @@ const fakeReader = (text: string, amount: number | null, kind: "receipt" | "tran
   amount, date: new Date().toISOString().slice(0, 10), payee: null, kind, source: "llm" as const, text,
 });
 
-test("a read receipt that matches retires; the same receipt can't be used twice", async () => {
+test("a read receipt for exactly the advance retires; the same receipt can't be used twice", async () => {
   const { deps } = world();
-  deps.readReceipt = fakeReader("ABC FILLING STATION Bodija Ibadan\n28/11/2026\nTransaction Ref: ABC12345\nTOTAL PAID 1800 thank you", 1800);
+  deps.readReceipt = fakeReader("ABC FILLING STATION Bodija Ibadan\n28/11/2026\nTransaction Ref: ABC12345\nTOTAL PAID 2000 thank you", 2000);
   await ask(deps, 1, "2000 diesel");
   const ok = await submitReceipt(deps, 1, new Uint8Array([1]), "r1.jpg", null);
   assert.equal(ok.request?.status, "retired");
@@ -114,13 +114,16 @@ test("a read receipt that matches retires; the same receipt can't be used twice"
   assert.match(again.message, /already been used/);
 });
 
-test("a receipt that doesn't match what staff typed is refused", async () => {
+test("a receipt that doesn't match what the member typed goes to the owner; the member is never refused over our reading", async () => {
   const { deps } = world();
   deps.readReceipt = fakeReader("You sent ₦27,300 to DANIEL", 27300, "transfer");
   await ask(deps, 1, "2000 transport");
   const out = await submitReceipt(deps, 1, new Uint8Array([1]), "r.jpg", 1500);
-  assert.equal(out.ok, false);
-  assert.equal(out.request?.status, "paid");
+  assert.equal(out.ok, true);
+  assert.equal(out.request?.status, "review");
+  assert.equal(out.request?.receipt_amount, 1500); // the owner is asked about what the member said
+  assert.match(out.request!.review_reason!, /I read ₦27,300 on it; they say ₦1,500/);
+  assert.match(out.message, /sent it to the owner/);
 });
 
 test("an unreadable receipt goes to the owner, who can accept it", async () => {
@@ -320,18 +323,20 @@ test("v2: a currency typed in the request is used ($20 from a naira member is do
   assert.equal(v1.request?.currency ?? null, null);
 });
 
-test("v2: change is owed in the currency of the advance it came from", async () => {
+test("v2: change is owed in the currency of the advance it came from, and blocks new requests until settled", async () => {
   const { deps } = team();
   const a = await ask(deps, 1, "20 hosting", undefined, "USDT");
   await retire(deps, 1, new Uint8Array([1]), 18.5, "", a.request!.id);
+  assert.deepEqual(owedByCurrency(deps.db, 1), [{ currency: "USDT", amount: 1.5 }]);
+  const blocked = await ask(deps, 1, "5000 lunch");
+  assert.equal(blocked.ok, false);
+  assert.match(blocked.message, /You owe \$1\.50 change/);
+  assert.deepEqual(forgiveChange(deps, 1), [{ currency: "USDT", amount: 1.5 }]);
+  assert.deepEqual(owedByCurrency(deps.db, 1), []);
   const b = await ask(deps, 1, "5000 lunch");
   await retire(deps, 1, new Uint8Array([2]), 4000, "", b.request!.id);
-  assert.deepEqual(owedByCurrency(deps.db, 1), [
-    { currency: "cNGN", amount: 1000 },
-    { currency: "USDT", amount: 1.5 },
-  ]);
-  assert.equal(changeOwed(deps.db, 1, "USDT"), 1.5);
-  assert.equal(changeOwed(deps.db, 1), 1000);
+  assert.deepEqual(owedByCurrency(deps.db, 1), [{ currency: "cNGN", amount: 1000 }]);
+  assert.equal(changeOwed(deps.db, 1, "cNGN"), 1000);
 });
 
 // ---------------------------------------------------------------- returning an advance (#2)
@@ -386,4 +391,85 @@ test("v2: paying a vendor and sending the rest back in one transaction retires w
   assert.equal(out.request?.receipt_amount, 3500);
   assert.match(out.message, /3,500 spent and ₦1,500 sent back/);
   assert.deepEqual(owedByCurrency(deps.db, 1), []);
+});
+
+// ---------------------------------------------------------------- owner settles receipts (4 Dec test)
+
+import { owedToMember } from "../src/onchain.js";
+
+async function underReview() {
+  const t = team();
+  t.deps.readReceipt = fakeReader("VPSDIME Invoice #702774 PAID 04/12/2026 total 5.00 USD", 702774);
+  const a = await ask(t.deps, 1, "5.40 vps", undefined, "USDT");
+  const out = await submitReceipt(t.deps, 1, new Uint8Array([9]), "vps.jpg", 5);
+  return { ...t, a, out };
+}
+
+test("owner review: an under-spent receipt closes with the change owed (default) or forgiven", async () => {
+  const { deps, out } = await underReview();
+  assert.equal(out.ok, true);
+  assert.equal(out.request?.status, "review");
+  assert.equal(out.request?.receipt_amount, 5);
+  assert.match(out.message, /Got your receipt for \$5\. I've sent it to the owner/);
+  const owe = await decideReceipt(deps, out.request!.id, true);
+  assert.equal(owe.request?.status, "retired");
+  assert.equal(owe.request?.receipt_amount, 5);
+  assert.equal(owe.request?.settle, "owed");
+  assert.match(owe.message, /\$0\.40 change is owed back/);
+  assert.deepEqual(owedByCurrency(deps.db, 1), [{ currency: "USDT", amount: 0.4 }]);
+  const log = deps.db.prepare("SELECT detail FROM txlog WHERE kind = 'retire'").get() as any;
+  assert.match(log.detail, /\$5 of \$5\.40, accepted by the owner: \$0\.40 owed back by the member/);
+
+  const f = await underReview();
+  const forgive = await decideReceipt(f.deps, f.out.request!.id, true, { remainder: "forgive" });
+  assert.equal(forgive.request?.settle, "forgiven");
+  assert.equal(forgive.request?.settle_amount, 0.4);
+  assert.deepEqual(owedByCurrency(f.deps.db, 1), []);
+  assert.match(forgive.message, /forgiven; nothing is owed/);
+  assert.equal((await ask(f.deps, 1, "3 domain", undefined, "USDT")).request?.status, "paid"); // not blocked
+  const dec = f.deps.db.prepare("SELECT decision, settle, settle_amount FROM receipt_decisions").get() as any;
+  assert.deepEqual({ ...dec }, { decision: "accepted", settle: "forgiven", settle_amount: 0.4 });
+});
+
+test("owner review: the owner can correct the amount; rejecting keeps the advance open and is recorded", async () => {
+  const { deps, out } = await underReview();
+  const rej = await decideReceipt(deps, out.request!.id, false);
+  assert.equal(rej.request?.status, "paid");
+  assert.equal(rej.request?.rejections, 1);
+  assert.equal((deps.db.prepare("SELECT decision FROM receipt_decisions").get() as any).decision, "rejected");
+  // a new receipt, and the owner accepts it at the full advance
+  deps.readReceipt = fakeReader("blurry", null);
+  const again = await submitReceipt(deps, 1, new Uint8Array([10]), "vps2.jpg", null);
+  assert.equal(again.request?.status, "review");
+  const ok = await decideReceipt(deps, again.request!.id, true, { spent: 5.4 });
+  assert.equal(ok.request?.status, "retired");
+  assert.equal(ok.request?.settle ?? null, null);
+  assert.deepEqual(owedByCurrency(deps.db, 1), []);
+});
+
+test("owner review: an over-spent receipt closes the advance in full and the team owes the member; pay back closes in one batch", async () => {
+  const { deps, batches } = team();
+  deps.readReceipt = fakeReader("Shop 04/12/2026 total 5.40", 5.4);
+  const a = await ask(deps, 1, "5 vps", undefined, "USDT");
+  const out = await submitReceipt(deps, 1, new Uint8Array([11]), "r.jpg", null);
+  assert.equal(out.request?.status, "review");
+  assert.match(out.request!.review_reason!, /more than the \$5 advance/);
+  const ok = await decideReceipt(deps, a.request!.id, true);
+  assert.equal(ok.request?.status, "retired");
+  assert.equal(ok.request?.receipt_amount, 5); // on chain: the whole advance spent
+  assert.equal(ok.request?.receipt_claimed, 5.4);
+  assert.equal(ok.request?.settle, "owed_to_member");
+  assert.match(ok.message, /team owes \$0\.40 back/);
+  assert.deepEqual(owedToMember(deps.db, 1).map((o) => [o.currency, o.amount]), [["USDT", 0.4]]);
+  const before = batches.length;
+  const paid = await payBack(deps, a.request!.id);
+  assert.equal(paid.ok, true, paid.message);
+  assert.match(paid.message, /Paid .* back \$0\.40/);
+  const batch = batches[before];
+  const fns = batch.map((c: any) => decodeFunctionData({ abi: teamAbi, data: c.data }).functionName);
+  assert.deepEqual(fns, ["advance", "retire"]); // paid and closed in the same transaction
+  assert.equal(paid.request?.status, "retired");
+  assert.equal(paid.request?.pays_back, a.request!.id);
+  assert.deepEqual(owedToMember(deps.db, 1), []);
+  assert.equal((await payBack(deps, a.request!.id)).ok, false); // only once
 });

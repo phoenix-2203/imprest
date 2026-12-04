@@ -47,6 +47,7 @@ const amountOf = (t: ProofTx) => {
 const what = (t: ProofTx) => {
   if (t.kind === "disburse") return (t.detail ?? "").replace(AMOUNT_RE, "").trim();
   if (t.kind === "retire" && /returned in full/.test(t.detail ?? "")) return "advance not needed: returned in full to the team";
+  if (t.kind === "retire" && /accepted by the owner/.test(t.detail ?? "")) return `receipt checked by the owner: ${t.detail}`;
   if (t.kind === "retire") return `proof for ${(t.detail ?? "").replace(AMOUNT_RE, "").replace(/^\s*of\s*/, "an advance of ")}`;
   if (t.kind === "convert") return "float top-up for a payout";
   if (t.kind === "revoke") return "agent key revoked by the owner";
@@ -94,6 +95,15 @@ function render(p: Proof) {
   };
   for (const id of ["#fType", "#fWho", "#fMonth"]) $(id).addEventListener("change", draw);
   draw();
+  // Owner decisions with no transaction of their own: shown too, so every settlement is visible.
+  const dec = (p as any).decisions as { created_at: number; business: string; team: boolean; what: string }[] | undefined;
+  const box = document.querySelector<HTMLElement>("#decisions");
+  if (box)
+    box.innerHTML = dec?.length
+      ? `<ul class="imp-pf-decisions">${dec
+          .map((x) => `<li><span class="imp-small imp-muted">${new Date(x.created_at * 1000).toLocaleString("en-NG", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</span> <b>${esc(x.business)}</b>${x.team ? ' <span class="imp-tag">team</span>' : ' <span class="imp-tag imp-tag--ok">real user</span>'}: ${esc(x.what)}</li>`)
+          .join("")}</ul>`
+      : `<p class="imp-small imp-muted">None yet. When an owner rejects a receipt or forgives change, it's listed here.</p>`;
 }
 
 /** Checks the tag on each visible row, four at a time. */

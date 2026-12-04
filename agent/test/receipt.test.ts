@@ -20,19 +20,32 @@ test("trusts the model's amount only if it is really in the text", () => {
   assert.equal(parseReading("not json", TRANSFER).amount, 27300);
 });
 
-test("the test from 28 Nov: a ₦27,300 transfer can't retire a ₦2,000 advance as ₦1,500", () => {
+test("the test from 28 Nov: a ₦27,300 transfer can't retire a ₦2,000 advance by itself; the owner decides", () => {
   const r = parseReading('{"amount": 27300, "payee": "DANIEL ADEMOLA ADEBAYO", "kind": "transfer"}', TRANSFER);
   const v = judge(r, adv, 1500);
-  assert.equal(v.action, "reject");
-  assert.match((v as any).message, /27,300/);
-  assert.equal(judge(r, adv, null).action, "reject"); // more than the advance
+  assert.equal(v.action, "review");
+  assert.equal((v as any).spent, 1500); // the owner is asked about what the member said
+  assert.match((v as any).reason, /I read ₦27,300 on it; they say ₦1,500/);
+  const over = judge(r, adv, null);
+  assert.equal(over.action, "review"); // more than the advance: the owner decides
+  assert.match((over as any).reason, /more than the ₦2,000 advance/);
 });
 
-test("a matching receipt retires", () => {
-  const v = judge(reading({}), adv, 1800);
+test("the 4 Dec VPS invoice: a misread number never refuses the member", () => {
+  // OCR took the invoice number (702774) as the total; the member typed $5.40.
+  const v = judge(reading({ amount: 702774, date: "2026-12-04" }), { amount: 5.4, paidAt: Date.parse("2026-12-04T10:00:00Z") / 1000 }, 5.4, "", (n) => `$${n.toLocaleString("en-US")}`);
+  assert.equal(v.action, "review");
+  assert.equal((v as any).spent, 5.4);
+});
+
+test("only a receipt for exactly the advance retires by itself; less goes to the owner", () => {
+  const v = judge(reading({ amount: 2000 }), adv, 2000);
   assert.deepEqual(v.action, "retire");
-  assert.equal((v as any).spent, 1800);
-  assert.equal(judge(reading({}), adv, null).action, "retire");
+  assert.equal((v as any).spent, 2000);
+  assert.equal(judge(reading({ amount: 2000 }), adv, null).action, "retire");
+  const less = judge(reading({}), adv, 1800);
+  assert.equal(less.action, "review");
+  assert.match((less as any).reason, /less than the ₦2,000 advance/);
 });
 
 test("unreadable, non-receipts and back-dated receipts go to the owner", () => {
@@ -54,7 +67,8 @@ test("a photo of just the number goes to the owner, a real receipt passes", () =
   const r1 = { amount: 1800, date: null, payee: null, kind: "receipt" as const, source: "ocr" as const };
   assert.equal(judge(r1, adv, null, bare).action, "review");
   assert.ok(evidenceScore(FUEL, reading({})) >= 3);
-  assert.equal(judge(reading({}), adv, null, FUEL).action, "retire");
+  const FUEL2 = FUEL.replace("1,800.00", "2,000.00");
+  assert.equal(judge(reading({ amount: 2000 }), adv, null, FUEL2).action, "retire");
 });
 
 test("₦ read as 8 by OCR: 'You sent 827,300' is ₦27,300", () => {

@@ -27,13 +27,18 @@ const $ = <T extends HTMLElement = HTMLElement>(s: string) => app.querySelector(
 type Me = {
   name: string; business: string; perRequest: number; daily: number; leftToday: number | null;
   open: { id: number; amount: number; currency?: string | null; purpose: string; paid_at: number; pay_tx: string | null }[];
+  /** A receipt the owner is checking. */
+  inReview?: { id: number; amount: number; currency?: string | null; purpose: string; receipt_amount: number | null }[];
+  /** Over-spends the owner accepted: the team owes the member this, paid back by the owner. */
+  owedToThem?: { requestId: number; currency: string; amount: number; purpose: string }[];
   changeOwed: number; storeWallet: string; staffWallet: string; version?: number; currency?: string;
   token?: { address: string; decimals: number };
   /** Change owed per currency (largest first), with the token to send it back in. */
   owed?: { currency: string; amount: number; token: { address: string; decimals: number } }[];
   /** v2: what the member can ask to be paid in (their own currency first). */
   currencies?: { code: string; address: string; decimals: number }[];
-  history?: { id: number; amount: number; currency?: string | null; usd_cost?: number | null; purpose: string; category: string; status: string; receipt_amount: number | null; pay_tx: string | null; retire_tx: string | null; created_at: number; bill: number }[];
+  history?: { id: number; amount: number; currency?: string | null; usd_cost?: number | null; purpose: string; category: string; status: string; receipt_amount: number | null; pay_tx: string | null; retire_tx: string | null; created_at: number; bill: number;
+    receipt_claimed?: number | null; settle?: string | null; settle_amount?: number | null; pays_back?: number | null; paid_back_by?: number | null; rejections?: number | null }[];
 };
 
 // v2 teams: limits are in dollars, advances in the member's own currency. v1: everything in naira.
@@ -93,6 +98,16 @@ function hero(me: Me) {
       ? `<p class="imp-st-can">Retire your open advance to ask again.</p>`
       : `<p class="imp-st-can">You can ask for up to</p><p class="imp-money imp-money--xl"><span class="imp-hl">${lim(canAsk)}</span></p>${team && cur !== "USDT" ? `<p class="imp-st-can" id="canLocal" data-usd="${canAsk}"></p>` : ""}`}
     <p class="imp-muted imp-small">${lim(me.perRequest)} per request · ${left != null ? `${lim(left)} left of ${lim(me.daily)} today` : `${lim(me.daily)} a day`}</p>
+  </section>`;
+}
+
+/** A receipt the owner is checking: nothing for the member to do but wait (or send a better proof). */
+function reviewCard(me: Me) {
+  const r = me.inReview![0];
+  return `<section class="imp-card imp-st-open" aria-labelledby="rev-h">
+    <h2 id="rev-h">Your receipt is with the owner</h2>
+    <p>For the ${own(r, r.amount)} advance (${esc(r.purpose)})${r.receipt_amount != null ? `: you said you spent <b>${own(r, r.receipt_amount)}</b>` : ""}. You'll hear back here and on Telegram.</p>
+    <p class="imp-small imp-muted">Paid from your wallet on Celo? Paste that payment's transaction hash on Telegram and it closes straight away.</p>
   </section>`;
 }
 
@@ -181,7 +196,7 @@ function historyCard(me: Me) {
     <ul class="imp-st-hist">${h
       .map(
         (r) => `<li><div>${r.bill ? `<b>${esc(r.purpose)}</b>` : `<b>${own(r, r.amount)}</b> <span class="imp-muted">${esc(r.purpose)}</span>`}<br>
-          <span class="imp-small imp-muted">${day(r.created_at)}${r.receipt_amount != null && !r.bill ? (r.status === "retired" && r.receipt_amount === 0 ? " · returned in full" : ` · proof ${own(r, r.receipt_amount)}`) : ""}${r.bill ? " · paid to the biller" : ""}</span>
+          <span class="imp-small imp-muted">${day(r.created_at)}${r.pays_back ? " · paid back to you" : r.receipt_amount != null && !r.bill ? (r.status === "retired" && r.receipt_amount === 0 && !r.settle ? " · returned in full" : ` · proof ${own(r, r.receipt_claimed ?? r.receipt_amount)}${r.settle === "forgiven" ? ` · ${own(r, r.settle_amount ?? 0)} forgiven` : r.settle === "owed" ? ` · ${own(r, r.settle_amount ?? 0)} to send back` : r.settle === "owed_to_member" ? ` · ${own(r, r.settle_amount ?? 0)} ${r.paid_back_by ? "paid back to you" : "owed to you"}` : ""}`) : ""}${r.rejections ? ` · ${r.rejections} receipt${r.rejections > 1 ? "s" : ""} rejected` : ""}${r.bill ? " · paid to the biller" : ""}</span>
           ${r.pay_tx ? `<span class="imp-small"> · ${txA(r.pay_tx, "paid")}</span>` : ""}${r.retire_tx ? `<span class="imp-small"> · ${txA(r.retire_tx, "retired", true)}</span>` : ""}${r.pay_tx ? `<span class="imp-small"> · <a href="/slip/${esc(invite)}/${r.id}" target="_blank" rel="noopener">receipt</a></span>` : ""}</div>
           ${stamp(r.status)}</li>`,
       )
@@ -220,7 +235,8 @@ async function render(): Promise<void> {
   if (me.token) decimals = me.token.decimals;
   document.title = `${me.business} · ${team ? "team float" : "petty cash"} · Imprest`;
   app.innerHTML = `${hero(me)}
-    ${me.open.length ? openCard(me) : askCard(me)}
+    ${(me.owedToThem ?? []).map((o) => `<section class="imp-card imp-st-note"><p>The team owes you <b>${esc(money(o.currency, o.amount))}</b> for the over-spend on ${esc(o.purpose)}. The owner pays it back; you'll see it here and on Telegram.</p></section>`).join("")}
+    ${me.inReview?.length ? reviewCard(me) : me.open.length ? openCard(me) : askCard(me)}
     ${me.changeOwed > 0 ? changeCard(me) : ""}
     ${historyCard(me)}
     <p class="imp-st-note">${icon("wallet")}<span>Paid in ${esc(token)} to your Celo wallet <span class="imp-addr">${short(me.staffWallet)}</span>${isMiniPay ? " (this MiniPay)" : ""}. You can also ask and prove spends from chat with your invite link.</span></p>`;

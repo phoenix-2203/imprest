@@ -2,18 +2,18 @@ import { Hono, type Context } from "hono";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { getAddress, isAddress, type Address } from "viem";
-import { ask, indicativeRate, retireWithTx, submitReceipt, decide, decideReceipt, getRequest, type Deps, type Outcome } from "./engine.js";
+import { ask, indicativeRate, retireWithTx, submitReceipt, decide, decideReceipt, forgiveChange, payBack, getRequest, type Deps, type Outcome } from "./engine.js";
 import { keccak256 } from "viem";
 import { buildBook, bookCsv, bookHtml } from "./report.js";
 import { records, recordsCsv, slipHtml, statementHtml, viewerFor } from "./slip.js";
 import { token, now, type Business, type Staff } from "./db.js";
 import { fromUnits } from "./chain.js";
-import { changeOwed, owedByCurrency, recordReturnTx } from "./onchain.js";
+import { changeOwed, owedByCurrency, owedToMember, recordReturnTx } from "./onchain.js";
 import { keyCanSell } from "./sweep.js";
 import { conversionCalls, type FirmQuote } from "./textile.js";
 import { fiddle, type FiddleCase } from "./demo.js";
 import { config } from "./config.js";
-import { CURRENCIES, currency, memberCur } from "./currencies.js";
+import { CURRENCIES, currency, memberCur, money } from "./currencies.js";
 
 export type ApiDeps = {
   engine: Deps;
@@ -32,7 +32,12 @@ export type ApiDeps = {
   quoteSell?(taker: Address, token: Address, sellUnits: bigint): Promise<FirmQuote>;
   reportSwap?(q: FirmQuote, tx: `0x${string}`): Promise<void>;
   /** The bot's owner decisions (they also message the staff member). Falls back to the bare engine. */
-  hooks?: { decide(id: number, approve: boolean): Promise<Outcome>; receipt(id: number, accept: boolean): Promise<Outcome> };
+  hooks?: {
+    decide(id: number, approve: boolean): Promise<Outcome>;
+    receipt(id: number, accept: boolean, opts?: { spent?: number; remainder?: "owe" | "forgive" }): Promise<Outcome>;
+    payBack?(id: number): Promise<Outcome>;
+    forgive?(staffId: number, currency?: string): Promise<{ currency: string; amount: number }[]>;
+  };
 };
 
 const MONTH = /^\d{4}-\d{2}$/;
@@ -127,20 +132,36 @@ export function makeApi(d: ApiDeps): Hono {
     const id = Number(c.req.param("id"));
     const r = getRequest(d.engine, id);
     if (!r || r.business_id !== b.id) return c.json({ error: "no such request" }, 404);
-    const { yes } = await c.req.json<{ yes?: boolean }>();
+    const { yes, spent, remainder } = await c.req.json<{ yes?: boolean; spent?: number; remainder?: "owe" | "forgive" }>();
     const what = c.req.param("what");
-    if (what !== "decision" && what !== "receipt") return c.json({ error: "unknown action" }, 404);
+    if (what !== "decision" && what !== "receipt" && what !== "payback") return c.json({ error: "unknown action" }, 404);
+    const opts = { ...(typeof spent === "number" && spent >= 0 ? { spent } : {}), ...(remainder === "forgive" || remainder === "owe" ? { remainder } : {}) };
     const out =
       what === "decision"
         ? await (d.hooks?.decide ?? ((i, y) => decide(d.engine, i, y)))(id, !!yes)
-        : await (d.hooks?.receipt ?? ((i, y) => decideReceipt(d.engine, i, y)))(id, !!yes);
+        : what === "payback"
+          ? await (d.hooks?.payBack ?? ((i) => payBack(d.engine, i)))(id)
+          : await (d.hooks?.receipt ?? ((i, y, o) => decideReceipt(d.engine, i, y, o)))(id, !!yes, opts);
     return c.json({ ok: out.ok, message: out.message, status: out.request?.status });
+  });
+
+  /** The owner forgives change a member owes (all of it, or one currency's). */
+  app.post("/api/me/staff/:id/forgive", async (c) => {
+    const b = owner(c);
+    if (!b) return c.json({ error: "unknown owner" }, 401);
+    const s = db.prepare("SELECT * FROM staff WHERE id = ? AND business_id = ?").get(Number(c.req.param("id")), b.id) as Staff | undefined;
+    if (!s) return c.json({ error: "no such member" }, 404);
+    const { currency: code } = await c.req.json<{ currency?: string }>().catch(() => ({ currency: undefined }));
+    const gone = await (d.hooks?.forgive ?? (async (i: number, k?: string) => forgiveChange(d.engine, i, k)))(s.id, code);
+    return c.json({ ok: true, forgiven: gone });
   });
 
   app.patch("/api/me", async (c) => {
     const b = owner(c);
     if (!b) return c.json({ error: "unknown owner" }, 401);
-    const body = await c.req.json<{ approvalOver?: number; upgrade?: boolean; agentId?: string; name?: string }>();
+    const body = await c.req.json<{ approvalOver?: number; upgrade?: boolean; agentId?: string; name?: string; aiChat?: boolean }>();
+    // The AI helper in Telegram, per team (members' messages go to Groq only when it's on).
+    if (typeof body.aiChat === "boolean") db.prepare("UPDATE businesses SET ai_chat = ? WHERE id = ?").run(body.aiChat ? 1 : 0, b.id);
     // The team's name (what members, the bot and the proof page show). Nothing on chain depends on it.
     if (typeof body.name === "string") {
       const name = body.name.replace(/\s+/g, " ").trim().slice(0, 80);
@@ -176,10 +197,12 @@ export function makeApi(d: ApiDeps): Hono {
         id: b.id, name: b.name, wallet: b.wallet, policy: b.policy, approvalOver: b.approval_over, version: b.version ?? 1, live: !!b.session_json,
         keyExpiry: b.session_json ? Number(JSON.parse(b.session_json).expiry) || null : null, agentId: b.agent_id ?? null, ownerLink: tg(`o_${b.owner_token}`),
         // Payout currencies the agent's key can swap back to USD₮ itself (keys granted before returns existed: none).
+        // The AI helper: available when the server has a Groq key; the owner can switch it off for the team.
+        ai: { available: !!process.env.GROQ_API_KEY && (process.env.AI_CHAT ?? "on") !== "off", on: (b as any).ai_chat !== 0 },
         agentSwapsBack: Object.keys(CURRENCIES).filter((k) => k !== "USDT" && keyCanSell(b.session_json, currency(k).address)),
       },
       sessionKey: d.sessionKey(b.wallet as Address),
-      staff: staff.map((s) => ({ ...s, changeOwed: changeOwed(db, s.id), owed: owedByCurrency(db, s.id), inviteLink: tg(`s_${s.invite_token}`), webLink: `/staff.html#${s.invite_token}`, invite_token: undefined })),
+      staff: staff.map((s) => ({ ...s, changeOwed: changeOwed(db, s.id), owed: owedByCurrency(db, s.id), owedToThem: owedToMember(db, s.id), inviteLink: tg(`s_${s.invite_token}`), webLink: `/staff.html#${s.invite_token}`, invite_token: undefined })),
       requests,
     });
   });
@@ -280,8 +303,11 @@ export function makeApi(d: ApiDeps): Hono {
       version: b.version ?? 1, currency: memberCur(b, s),
       token: { address: currency(memberCur(b, s)).address, decimals: currency(memberCur(b, s)).decimals },
       history: db
-        .prepare("SELECT id, amount, currency, usd_cost, purpose, category, status, receipt_amount, pay_tx, retire_tx, created_at, paid_at, retired_at, bill_json IS NOT NULL AS bill FROM requests WHERE staff_id = ? ORDER BY created_at DESC LIMIT 20")
+        .prepare("SELECT id, amount, currency, usd_cost, purpose, category, status, receipt_amount, receipt_claimed, settle, settle_amount, pays_back, paid_back_by, rejections, pay_tx, retire_tx, created_at, paid_at, retired_at, bill_json IS NOT NULL AS bill FROM requests WHERE staff_id = ? ORDER BY created_at DESC LIMIT 20")
         .all(s.id),
+      // A receipt the owner is checking, and over-spends the team still owes them.
+      inReview: db.prepare("SELECT id, amount, currency, purpose, receipt_amount FROM requests WHERE staff_id = ? AND status = 'review'").all(s.id),
+      owedToThem: owedToMember(db, s.id),
     });
   });
 
@@ -414,7 +440,20 @@ export function makeApi(d: ApiDeps): Hono {
       team: !!d.engine.isTeam?.(b.wallet),
       since: b.created_at,
     }));
-    return c.json({ businesses: businesses.n, staffPaid: paidStaff.n, paidChecks: x402.n, transactions: rows, stores, attribution: ["altana", ...config.attributionCodes].join(",") });
+    // Owner decisions that have no transaction of their own (a rejected receipt, change forgiven later): listed too,
+    // so nothing about how an advance was settled is hidden. No member names; the team and the amounts.
+    const fmtM = (code: string | null, n: number | null) => money(code ?? "cNGN", n ?? 0);
+    const decisions = [
+      ...(db.prepare(`SELECT d.created_at, d.decision, d.spent, r.amount, r.currency, r.purpose, b.name AS business, b.wallet FROM receipt_decisions d JOIN requests r ON r.id = d.request_id JOIN businesses b ON b.id = d.business_id WHERE d.decision = 'rejected' ORDER BY d.created_at DESC LIMIT 200`).all() as any[]).map((x) => ({
+        created_at: x.created_at, business: x.business, team: !!d.engine.isTeam?.(x.wallet),
+        what: `receipt rejected by the owner${x.spent != null ? ` (member said ${fmtM(x.currency, x.spent)})` : ""} for a ${fmtM(x.currency, x.amount)} advance (${x.purpose}); it stayed open`,
+      })),
+      ...(db.prepare(`SELECT f.created_at, f.amount, f.currency, b.name AS business, b.wallet FROM change_forgiven f JOIN businesses b ON b.id = f.business_id WHERE f.request_id IS NULL ORDER BY f.created_at DESC LIMIT 200`).all() as any[]).map((x) => ({
+        created_at: x.created_at, business: x.business, team: !!d.engine.isTeam?.(x.wallet),
+        what: `${fmtM(x.currency, x.amount)} change owed by a member, forgiven by the owner`,
+      })),
+    ].sort((a, b) => b.created_at - a.created_at);
+    return c.json({ businesses: businesses.n, staffPaid: paidStaff.n, paidChecks: x402.n, transactions: rows, decisions, stores, attribution: ["altana", ...config.attributionCodes].join(",") });
   });
 
   app.get("/report/:token/:month", (c) => {

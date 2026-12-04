@@ -58,6 +58,18 @@ export type PettyRequest = {
   retired_at: number | null;
   currency?: string | null; // v2: the advance's currency
   usd_cost?: number | null; // v2: USD₮ the float spent on it
+  /** How the owner settled a receipt that didn't match: forgiven (change written off), owed (member owes change), owed_to_member (over-spend). */
+  settle?: "forgiven" | "owed" | "owed_to_member" | null;
+  /** The amount forgiven, or owed to the member. */
+  settle_amount?: number | null;
+  /** What the receipt showed when it was more than the advance (receipt_amount is then the advance). */
+  receipt_claimed?: number | null;
+  /** Receipts the owner rejected for this advance. */
+  rejections?: number | null;
+  /** A pay-back payout: the advance whose over-spend it pays back. */
+  pays_back?: number | null;
+  /** On an over-spent advance: the pay-back payout that settled it. */
+  paid_back_by?: number | null;
 };
 
 const SCHEMA = `
@@ -123,17 +135,21 @@ export function openDb(dataDir: string, file = "imprest.db"): DatabaseSync {
   db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
   db.exec(SCHEMA);
   // Columns added after the first live run; ignore "duplicate column" on databases that have them.
-  for (const col of ["receipt_reading TEXT", "review_reason TEXT", "receipt_ref TEXT", "bill_json TEXT", "currency TEXT", "usd_cost REAL"]) {
+  for (const col of ["receipt_reading TEXT", "review_reason TEXT", "receipt_ref TEXT", "bill_json TEXT", "currency TEXT", "usd_cost REAL", "settle TEXT", "settle_amount REAL", "receipt_claimed REAL", "rejections INTEGER", "pays_back INTEGER", "paid_back_by INTEGER"]) {
     try {
       db.exec(`ALTER TABLE requests ADD COLUMN ${col}`);
     } catch {}
   }
   // v2 teams: the business records its rules version; each member has a payout currency.
-  for (const [t, col] of [["businesses", "version INTEGER NOT NULL DEFAULT 1"], ["staff", "currency TEXT NOT NULL DEFAULT 'cNGN'"]]) {
+  for (const [t, col] of [["businesses", "version INTEGER NOT NULL DEFAULT 1"], ["staff", "currency TEXT NOT NULL DEFAULT 'cNGN'"], ["businesses", "ai_chat INTEGER NOT NULL DEFAULT 1"]]) {
     try {
       db.exec(`ALTER TABLE ${t} ADD COLUMN ${col}`);
     } catch {}
   }
+  // Change an owner wrote off (at review, or later from the members table): counted against change owed.
+  db.exec(`CREATE TABLE IF NOT EXISTS change_forgiven (id INTEGER PRIMARY KEY, business_id INTEGER, staff_id INTEGER, currency TEXT, amount REAL NOT NULL, request_id INTEGER, created_at INTEGER NOT NULL)`);
+  // Owner decisions on receipts, kept for the record (the proof page and statements show them).
+  db.exec(`CREATE TABLE IF NOT EXISTS receipt_decisions (id INTEGER PRIMARY KEY, business_id INTEGER, request_id INTEGER, decision TEXT NOT NULL, spent REAL, settle TEXT, settle_amount REAL, note TEXT, created_at INTEGER NOT NULL)`);
   // Rows written before onchain_id got a throwaway value held '' and blocked the next request.
   db.exec("UPDATE requests SET onchain_id = 'legacy:' || id WHERE onchain_id = ''");
   try {
