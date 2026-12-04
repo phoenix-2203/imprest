@@ -283,16 +283,16 @@ async function fundAndActivateView(me: any) {
   ${v2 ? "" : `<div class="imp-note imp-note--warn" style="margin-bottom:1rem">This store was set up on the old naira rules. Switch it to team rules: limits in dollars, each member paid in their own currency. Your wallet and its CELO stay as they are. <button class=ghost id=upgrade>Switch to team rules</button></div>`}
   <div class=card>
     <ol class=steps>
-      <li class=done>Team wallet created. Send USD₮ and CELO <b>on the Celo network</b> to this address:
+      <li class=done>Team wallet created. Send CELO <b>on the Celo network</b> to this address:
         <div class=fundbox>
           <code class="mono fundaddr" id=fundAddr>${esc(me.business.wallet)}</code>
           <p class=fundbtns><button type=button id=copyAddr>Copy address</button> <button type=button class=ghost id=showQr>Show QR code</button></p>
           <div id=qrBox hidden></div>
         </div>
         <span class=muted style="font-size:.85rem">Only send on Celo. Tokens sent on another network (Ethereum, Tron, BNB…) won't arrive. Balances update here by themselves.</span></li>
-      <li class="${usdt > 0n ? "done" : "now"}">Add USD₮ on Celo to that address (from an exchange or any Celo wallet). Balance: <b>${fromUnits(usdt).toFixed(2)} USD₮</b> <a href=# id=refresh>refresh</a></li>
-      <li class="${usdt > 0n && celo >= 19 ? "now" : celo < 19 ? "now" : ""}">Add about <b>20 CELO</b> to the same address. Altana charges a one-time registration (about $1 in CELO, extra refunded) for your key and the agent's key. Balance: <b>${celo.toFixed(2)} CELO</b></li>
-      <li class="${usdt > 0n && celo >= 19 ? "now" : ""}">Set your limits and switch the agent on.</li>
+      <li class="${celo >= 15 ? "done" : "now"}">Add about <b>20 CELO</b> to that address. It pays for setting up: Altana's one-time registration of your key and the agent's key (about $1, the rest refunded) and the network fees. Balance: <b>${celo.toFixed(2)} CELO</b> <a href=# id=refresh>refresh</a></li>
+      <li class="${celo >= 15 ? "now" : ""}">Set your limits and switch the agent on.</li>
+      <li>Add the team's USD₮ float, any time after. Members are paid from it. ${usdt > 0n ? `Balance now: <b>${fromUnits(usdt).toFixed(2)} USD₮</b>` : "You'll find the address and QR code on your team page."}</li>
     </ol>
     <div class=row>
       <div><label>Most the whole team can draw in a day (${cur})</label><input id=floatCap type=number value=${v2 ? 200 : 100000} min=1></div>
@@ -300,7 +300,7 @@ async function fundAndActivateView(me: any) {
       <div><label>Ask me before paying more than (${cur})</label><input id=approve type=number value=${me.business.approvalOver}></div>
       <div><label>Agent key lasts</label><select id=keyDays><option value=7>7 days</option><option value=30 selected>30 days</option><option value=90>90 days</option></select></div>
     </div>
-    <p><button id=go ${usdt > 0n && celo >= 15 ? "" : "disabled"}>${hasPolicy ? "Switch the agent on" : "Create limits and switch the agent on"}</button></p>
+    <p><button id=go ${celo >= 15 ? "" : "disabled"}>${hasPolicy ? "Switch the agent on" : "Create limits and switch the agent on"}</button></p>
     <div id=out class=msg></div>
     <p class=muted style="font-size:.85rem">${v2 ? "This creates your team's spending rules on Celo, lets them pay members from your USD₮ float (swapped by Textile into each member's own currency), and gives the agent a key (for as long as you choose above) that can only pay and close advances through those rules." : "This creates your petty cash rules on Celo, lets them pay out cNGN from your wallet, and gives the agent a key (for as long as you choose above) that can only convert USD₮ (up to your daily cap) and pay staff through those rules."} You can switch it off any time.</p>
   </div>`;
@@ -320,7 +320,7 @@ async function fundAndActivateView(me: any) {
     let p = policy as Address;
     if (!hasPolicy) {
       const f = v2 ? { address: cfg.teamFactory, abi: teamFactoryAbi } : { address: cfg.factory, abi: factoryAbi };
-      await exec([{ to: f.address, data: encodeFunctionData({ abi: f.abi, functionName: "create", args: [units(floatCap)] }) }]);
+      await exec([{ to: f.address, data: encodeFunctionData({ abi: f.abi, functionName: "create", args: [units(floatCap)] }) }], NATIVE_TOKEN as Address);
       p = (await lookup()) as Address;
     }
     // The policy, not the agent, pulls cNGN for payouts, within its own caps. Checked every time,
@@ -333,7 +333,7 @@ async function fundAndActivateView(me: any) {
       const allowance = await pub.readContract({ address: t, abi: erc20, functionName: "allowance", args: [me.business.wallet, p] });
       if (allowance < 2n ** 200n) missing.push(t);
     }
-    if (missing.length) await exec(missing.map((t) => ({ to: t, data: encodeFunctionData({ abi: erc20, functionName: "approve", args: [p, 2n ** 255n] }) })));
+    if (missing.length) await exec(missing.map((t) => ({ to: t, data: encodeFunctionData({ abi: erc20, functionName: "approve", args: [p, 2n ** 255n] }) })), NATIVE_TOKEN as Address);
     const a = await unlock();
     const grant = (key: { address: Address; publicKey: `0x${string}` }) => client.grantSession({
       wallet: a.wallet,
@@ -341,7 +341,8 @@ async function fundAndActivateView(me: any) {
       sessionSigner: agentSigner(key),
       permissions: agentPermissions(p, usdtCap, v2),
       expiry: Math.floor(Date.now() / 1000) + keyDays * 86400,
-      feeToken: TOKENS.USDT,
+      // Setup is paid in CELO, so a team can switch the agent on before its USD₮ float arrives.
+      feeToken: NATIVE_TOKEN as Address,
       x402Tokens: [TOKENS.USDT], // bills: lets the agent's key sign USD₮ payments to billers, inside the same daily cap
     });
     // A key revoked earlier can't be registered again: get the agent a fresh one and grant that instead.
@@ -394,6 +395,7 @@ async function dashboardView(me: any) {
   <div class="imp-ow-head"><div><p class="imp-eyebrow" style="margin:0">Owner</p><h1>${esc(me.business.name)}</h1></div>
     <span class="imp-stamp imp-stamp--${me.business.live ? "on" : "off"}">${me.business.live ? `Agent on${daysLeft != null ? ` · ${Math.max(0, daysLeft)} days left` : ""}` : "Agent off"}</span></div>
   ${v2 && latestTeam != null && getAddress(latestTeam) !== getAddress(me.business.policy) ? `<p class="imp-note imp-note--warn">There's a newer team contract: payouts in other currencies need it. Press <b>Revoke the agent now</b> below, then <b>Move to the new team contract</b>. Your wallet and USD₮ stay as they are.</p>` : ""}
+  ${usdt === 0n ? `<p class="imp-note imp-note--warn"><b>Add your team's USD₮ float to start paying members.</b> Send USD₮ on the Celo network to the team wallet: <a href="#teamWallet">address and QR code</a>. Members' requests wait until it arrives.</p>` : ""}
   ${daysLeft != null && daysLeft <= 3 ? `<p class="imp-note imp-note--warn">The agent's key ${daysLeft <= 0 ? "has expired" : `expires in ${daysLeft} day${daysLeft === 1 ? "" : "s"}`}. Revoke it and switch the agent on again to keep payouts running.</p>` : ""}
   <div class="imp-ow-top">
     <div class="imp-floatcard imp-ow-float">
@@ -430,12 +432,14 @@ async function dashboardView(me: any) {
     }
     <div id=needOut class=msg aria-live=polite></div>
   </div>
-  <div class=card>
+  <div class=card id=teamWallet>
     <h2>${v2 ? "Team wallet" : "Store wallet"}</h2>
-    <p class=muted>Your float lives here. Top it up with USD₮ on the Celo network, from an exchange or any Celo wallet. Only your passkey can move it.</p>
-    <p class=mono style="font-size:1rem">${esc(me.business.wallet)}</p>
-    <button class=ghost data-copy="${esc(me.business.wallet)}">Copy address</button>
-    <a class="btn ghost" href="https://celoscan.io/address/${esc(me.business.wallet)}" target=_blank>View on Celoscan</a>
+    <p class=muted>Your float lives here. Top it up with USD₮ <b>on the Celo network</b>, from an exchange or any Celo wallet. Tokens sent on another network (Ethereum, Tron, BNB…) won't arrive. Only your passkey can move it.</p>
+    <div class=fundbox>
+      <code class="mono fundaddr" id=fundAddr>${esc(me.business.wallet)}</code>
+      <p class=fundbtns><button type=button id=copyAddr>Copy address</button> <button type=button class=ghost id=showQr>Show QR code</button> <a class="btn ghost" href="https://celoscan.io/address/${esc(me.business.wallet)}" target=_blank>View on Celoscan</a></p>
+      <div id=qrBox hidden></div>
+    </div>
     <span class=muted style="font-size:.85rem">Rules contract: <a class=mono href="https://celoscan.io/address/${esc(me.business.policy)}" target=_blank>${short(me.business.policy)}</a></span>
   </div>
   <div class=card>
@@ -521,6 +525,7 @@ async function dashboardView(me: any) {
     <button class=danger id=revoke ${me.business.live ? "" : "disabled"}>Revoke the agent now</button><div id=revOut class=msg></div>
   </div>`;
 
+  wireFunding(me.business.wallet, usdt, Number(celoBal) / 1e18);
   document.querySelectorAll<HTMLButtonElement>("[data-copy]").forEach((b) => {
     b.onclick = async () => {
       const label = b.textContent;
