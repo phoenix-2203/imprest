@@ -26,8 +26,10 @@ const URL = "https://api.groq.com/openai/v1/chat/completions";
 
 export const ai = {
   key: () => process.env.GROQ_API_KEY ?? "",
-  model: () => process.env.GROQ_MODEL || "meta-llama/llama-4-scout-17b-16e-instruct",
-  visionModel: () => process.env.GROQ_VISION_MODEL || process.env.GROQ_MODEL || "meta-llama/llama-4-scout-17b-16e-instruct",
+  // Groq's production text model for reading messages, and its image model for receipt photos (Dec 2026:
+  // Llama 4 Scout is gone; Qwen 3.8 takes images and answers in JSON). Override with GROQ_MODEL / GROQ_VISION_MODEL.
+  model: () => process.env.GROQ_MODEL || "llama-3.3-70b-versatile",
+  visionModel: () => process.env.GROQ_VISION_MODEL || "qwen/qwen3.8-27b",
   /** AI_CHAT=off switches the chat layer off for everyone; on by default when a key is set. */
   chatOn: () => !!process.env.GROQ_API_KEY && (process.env.AI_CHAT ?? "on") !== "off",
   /** AI_RECEIPTS=off keeps receipt reading on the old OCR path. */
@@ -54,7 +56,8 @@ export async function groq(messages: unknown[], opts: { model?: string; json?: b
   const body = (await res.json()) as any;
   const text = body?.choices?.[0]?.message?.content;
   if (typeof text !== "string") throw new Error("Groq: empty answer");
-  return text;
+  // Reasoning models may think out loud first (<think>…</think>): only the answer after it counts.
+  return text.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
 }
 
 // ---------------------------------------------------------------- understanding a member's message

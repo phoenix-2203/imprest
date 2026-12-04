@@ -29,7 +29,16 @@ export function parseRequest(text: string): ParsedRequest | null {
   let amount = Number(m[1]);
   if (m[2]) amount *= 1000;
   if (!Number.isFinite(amount) || amount <= 0) return null;
-  const purpose = cleaned.replace(m[0], "").replace(/\s+/g, " ").replace(/^(for|on)\s+/i, "").trim();
+  // "I need 1$ for data", "abeg send 5000 for fuel", "please can I get 20 for lunch": the purpose is "data", "fuel", "lunch".
+  const purpose = cleaned
+    .replace(m[0], "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/^(?:(?:hi|hello|hey|abeg|please|pls|plz|kindly|sir|ma)[,!.]?\s+)*/i, "")
+    .replace(/^(?:i\s+(?:need|want|would like|wan)|i'?d like|can i (?:get|have)|could i (?:get|have)|(?:can you |could you )?(?:send|give)(?: me)?|need|request(?:ing)?)\s*/i, "")
+    .replace(/^(?:for|on)\s+/i, "")
+    .replace(/\s+(?:please|pls|plz|abeg)$/i, "")
+    .trim();
   if (!purpose) return null;
   return { amount: Math.round(amount * 100) / 100, purpose, category: categorize(purpose) };
 }

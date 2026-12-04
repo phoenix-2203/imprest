@@ -38,3 +38,12 @@ test("a transaction hash is found anywhere in a message, bare or in an explorer 
   assert.equal(txHashIn(`${h}ab`), null); // part of something longer
   assert.equal(txHashIn("5.4 usdt"), null);
 });
+
+test("polite and chatty requests keep only the purpose", () => {
+  assert.equal(parseRequest("I need 1$ for data")?.purpose, "data");
+  assert.equal(parseRequest("abeg I need 5000 for fuel")?.purpose, "fuel");
+  assert.equal(parseRequest("please can I get 20 for team lunch pls")?.purpose, "team lunch");
+  assert.equal(parseRequest("send me 50 for design assets")?.purpose, "design assets");
+  assert.equal(parseRequest("2000 diesel")?.purpose, "diesel");
+  assert.equal(parseRequest("I need 1$")?.purpose ?? null, null); // no purpose: ask for one
+});

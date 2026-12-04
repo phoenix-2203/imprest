@@ -88,3 +88,13 @@ test("receipt photos: the vision model is told to find the total, not an invoice
   assert.match(seen[0].messages[1].content[1].image_url.url, /^data:image\/jpeg;base64,/);
   delete process.env.GROQ_API_KEY;
 });
+
+test("models: Groq's current text and image models by default; a reasoning preamble is ignored", async () => {
+  const { ai, groq } = await import("../src/ai.js");
+  delete process.env.GROQ_MODEL;
+  delete process.env.GROQ_VISION_MODEL;
+  assert.equal(ai.model(), "llama-3.3-70b-versatile");
+  assert.equal(ai.visionModel(), "qwen/qwen3.8-27b");
+  const out = await groq([], {}, fakeGroq('<think>the total is 5, not 702774</think>{"amount":5}'));
+  assert.equal(out, '{"amount":5}');
+});
