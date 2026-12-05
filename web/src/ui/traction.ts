@@ -93,7 +93,6 @@ export function identityHtml(p: Proof) {
           ? withId.map((s) => `<a href="${agentPage(s.agentId!)}" target="_blank" rel="noopener">Agent #${esc(s.agentId)}</a>${s.team ? ' <span class="imp-tag">test</span>' : ""}`).join(" · ")
           : "Each group wallet registers on its first agent action."
       } <span class="imp-muted imp-small">(registry ${addrA(FACTS.erc8004Registry)})</span></dd>
-      <dt>Self Agent ID</dt><dd class="imp-muted">Not registered yet.</dd>
       <dt>Altana wallet</dt><dd>${first ? `${addrA(first.wallet)}${first.team ? ' <span class="imp-tag">test</span>' : ""}` : addrA(FACTS.teamStore.wallet) + ' <span class="imp-tag">test</span>'} <span class="imp-muted imp-small">one per group, the owner holds the only admin key</span></dd>
       <dt>Attribution tag</dt><dd><code>${esc(tag)}</code> ${copyBtn(tag, "Copy")}<br><span class="imp-muted imp-small">on every transaction (ERC-8021); the proof page checks each one</span></dd>
       <dt>Groups</dt><dd>${stores.filter((s) => s.live).length} live · first ${stores[0] ? day(stores[0].since) : "–"}</dd>

@@ -115,8 +115,7 @@ function tracks(p: Proof | null) {
     <article class="imp-card"><h3>Both tracks</h3><p class="imp-muted imp-small">Shared requirements</p><ul class="imp-checks">
       ${line("Agent registered on ERC-8004", idLink)}
       ${line("Every transaction carries the attribution tag", `<code>${esc(p?.attribution ?? FACTS.attribution)}</code> · checked per row on <a href="/proof.html">the proof page</a>`)}
-      ${line("Paid calls on buy (x402)", `each payout and retirement confirmed via Chainstack, $0.01 in USD₮`)}
-      <li data-wait><span>Self Agent ID (recommended)<br><span class="imp-small imp-muted">not registered yet</span></span></li>
+      ${line("Paid calls on buy (x402)", `every transaction confirmed via Chainstack, $0.01 in USD₮`)}
     </ul></article>`;
 }
 
