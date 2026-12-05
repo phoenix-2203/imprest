@@ -75,7 +75,7 @@ export function caseStudyHtml(p: Proof) {
   return `<article class="imp-card imp-case imp-case--empty">
     <p class="imp-eyebrow">Named user</p>
     <h3>First groups onboarding</h3>
-    <p class="imp-muted">${real.length ? `${real.length} group${real.length === 1 ? " is" : "s are"} live outside ours. Their story goes here once they've agreed to be named; until then we only show their transactions, on the proof page.` : "No store outside the group is live yet. We won't put a made-up testimonial here: the first real business appears with its name, its staff count and links to its own transactions, once they agree."}</p>
+    <p class="imp-muted">${real.length ? `${real.length} group${real.length === 1 ? " is" : "s are"} live outside ours. Their story goes here once they've agreed to be named; until then we only show their transactions, on the proof page.` : "No group outside our own tests is live yet. We won't put a made-up testimonial here: the first real group appears with its name, its member count and links to its own transactions, once they agree."}</p>
   </article>`;
 }
 
@@ -94,7 +94,7 @@ export function identityHtml(p: Proof) {
           : "Each group wallet registers on its first agent action."
       } <span class="imp-muted imp-small">(registry ${addrA(FACTS.erc8004Registry)})</span></dd>
       <dt>Self Agent ID</dt><dd class="imp-muted">Not registered yet.</dd>
-      <dt>Altana wallet</dt><dd>${first ? `${addrA(first.wallet)}${first.team ? ' <span class="imp-tag">test</span>' : ""}` : addrA(FACTS.teamStore.wallet) + ' <span class="imp-tag">test</span>'} <span class="imp-muted imp-small">one per store, the owner holds the only admin key</span></dd>
+      <dt>Altana wallet</dt><dd>${first ? `${addrA(first.wallet)}${first.team ? ' <span class="imp-tag">test</span>' : ""}` : addrA(FACTS.teamStore.wallet) + ' <span class="imp-tag">test</span>'} <span class="imp-muted imp-small">one per group, the owner holds the only admin key</span></dd>
       <dt>Attribution tag</dt><dd><code>${esc(tag)}</code> ${copyBtn(tag, "Copy")}<br><span class="imp-muted imp-small">on every transaction (ERC-8021); the proof page checks each one</span></dd>
       <dt>Groups</dt><dd>${stores.filter((s) => s.live).length} live · first ${stores[0] ? day(stores[0].since) : "–"}</dd>
     </dl>

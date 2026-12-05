@@ -1,6 +1,6 @@
 /**
  * The named user. Fill this in only with the business's consent; the landing and proof pages show
- * an honest "first stores onboarding" state while it is null. Never invent a quote.
+ * an honest "first groups onboarding" state while it is null. Never invent a quote.
  */
 export type CaseStudy = {
   business: string;
@@ -10,7 +10,7 @@ export type CaseStudy = {
   changed: string; // what changed for them
   quote?: { text: string; who: string };
   photo?: string; // /brand/... only with consent
-  wallet: string; // their store wallet, so every claim links to Celo
+  wallet: string; // their group wallet, so every claim links to Celo
 };
 
 export const CASE_STUDY: CaseStudy | null = null;
