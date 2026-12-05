@@ -1,6 +1,6 @@
 # Imprest
 
-**Team money with proof of every spend.**
+**Shared money with proof of every spend.**
 
 One dollar float for a team, DAO or community. Members ask for what they need in their own currency: *"50 team lunch"* in reais, *"10,000 venue deposit"* in naira, *"20 domain"* in dollars. An agent checks the request against limits a contract enforces, buys the member's currency on Textile FX from the group's own wallet, and pays them. It won't pay them again until they **prove the spend**, with the vendor payment's transaction hash or a receipt photo. Every payment, every swap and every proof is on Celo, and the group's book writes itself.
 
@@ -12,7 +12,7 @@ Live: [imprest.duckdns.org](https://imprest.duckdns.org)
 
 ## The problem
 
-Crypto teams, DAOs, hackathon crews and remote contributors keep their money in dollars and spend it everywhere else.
+Crypto teams, DAOs, communities, hackathon crews and remote contributors keep their money in dollars and spend it everywhere else.
 
 - **Small spends are a pain.** A domain, a venue deposit, a team lunch: someone waits days for multisig signers, or fronts the money and waits weeks to be paid back.
 - **Everyone is paid in the wrong currency.** The treasury holds USD₮, the vendor in Lagos or São Paulo wants naira or reais, and the member absorbs the conversion.
@@ -65,9 +65,9 @@ A carefully edited receipt photo can't be caught by reading it. That's why the v
 | | Address / tx |
 |---|---|
 | ImprestTeamFactory | [`0xa369d07abcbe52f7f4a0749f16ce6c68d16c43ea`](https://celoscan.io/address/0xa369d07abcbe52f7f4a0749f16ce6c68d16c43ea) |
-| Group wallet (Altana, our test team) · ERC-8004 #10224 | [`0x2aD342e0E8BcEAA2e4E31A29250b0b5800de52a0`](https://celoscan.io/address/0x2aD342e0E8BcEAA2e4E31A29250b0b5800de52a0) |
+| Group wallet (Altana, our own test group) · ERC-8004 #10224 | [`0x2aD342e0E8BcEAA2e4E31A29250b0b5800de52a0`](https://celoscan.io/address/0x2aD342e0E8BcEAA2e4E31A29250b0b5800de52a0) |
 | Its group contract | [`0x50a8e937b4864d60820d50c226f08528e05d2540`](https://celoscan.io/address/0x50a8e937b4864d60820d50c226f08528e05d2540) |
-| First team payout: R$5.70 wBRL via Textile, cost $1.02 | [`0x67a8…bf38`](https://celoscan.io/tx/0x67a865ab32e7bbb0c3f6e4c844798aaf37135511e58fc73b41752cb7b299bf38) |
+| First payout (our test group): R$5.70 wBRL via Textile, cost $1.02 | [`0x67a8…bf38`](https://celoscan.io/tx/0x67a865ab32e7bbb0c3f6e4c844798aaf37135511e58fc73b41752cb7b299bf38) |
 | Its proof of spend, closed on chain | [`0xfcf8…e535`](https://celoscan.io/tx/0xfcf8be05dbce35d9f701905d88a5fbdb66d763fa45ac0dcb25694fa92e24e535#eventlog) |
 | Textile LimitOrderReactor | [`0xa9AA0a64769cBed4d3B1Ceb4Df01CdE915C235b3`](https://celoscan.io/address/0xa9AA0a64769cBed4d3B1Ceb4Df01CdE915C235b3) |
 
@@ -128,7 +128,7 @@ Open `/owner.html`, create the group wallet with a passkey, add USD₮ and a lit
 
 ## Roadmap
 
-Deliberately left out of the hackathon build, each needing a decision a team owner should make, not a default:
+Deliberately left out of the hackathon build, each needing a decision a group owner should make, not a default:
 
 - **Personal advances** (salary advance, recovered from the member's next payout): blocked from new spending until repaid, with an owner-only override signed with the passkey, time-limited, shown on the proof page and enforced in the group contract.
 - **Work claims** (pay for work done, after the fact): always owner-approved; the deliverable (a link, a file, a post) is the proof, or the owner's signed approval when there is none. Separate from expense advances.
