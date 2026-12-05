@@ -60,6 +60,17 @@ Altana limits what the agent's key can do: which contracts and functions it can 
 
 A carefully edited receipt photo can't be caught by reading it. That's why the vendor transaction hash is the main proof, and why exposure is capped per member on chain, one proof closes one advance, every proof reaches the owner, and every payment is on a public ledger. Fraud stays small, slow and visible.
 
+## Named user: Quabnix Labs (Nigeria)
+
+Quabnix Labs is two partners who build for hackathons. They use Imprest to pay for the VPS subscription behind their projects.
+
+Before, whoever ran short had to ask the other partner for money every time a subscription came due. Now they keep one shared float that both can top up, draw from it whenever a development cost comes up, and every payment comes with proof.
+
+> "We just fund the float and take what we need for the build, and everything is transparent, with proof for every payment."
+> — Quab, Co-founder, Quabnix Labs
+
+Their group wallet: [`0xec509acEb3A67083F701fa330cD5b0F4cBDb089e`](https://celoscan.io/address/0xec509acEb3A67083F701fa330cD5b0F4cBDb089e). Their payouts and receipts are on the [proof page](https://imprest.duckdns.org/proof.html), tagged *real user*.
+
 ## Live on Celo mainnet
 
 | | Address / tx |
