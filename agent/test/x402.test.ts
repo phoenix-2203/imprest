@@ -48,3 +48,20 @@ test("x402 payments are signed in-process: an EIP-3009 authorization the gateway
   assert.equal(who, privateKeyToAccount(key).address);
   await assert.rejects(signExactPayment(key, { ...offer, maxAmountRequired: "50000" }), /above/);
 });
+
+test("past transactions are checked together in one paid call", async () => {
+  const { checkUnverified } = await import("../src/x402.js");
+  const db = openDb("/tmp", ":memory:");
+  const h = (c: string) => `0x${c.repeat(64)}`;
+  const ins = db.prepare("INSERT INTO txlog (hash, business_id, kind, detail, counterparty, team, created_at) VALUES (?, 1, 'disburse', '', NULL, 0, ?)");
+  ins.run(h("a"), 1000); ins.run(h("b"), 1000); ins.run(h("c"), 1000); ins.run(h("d"), 99_990);
+  db.prepare("UPDATE txlog SET verified = 1 WHERE hash = ?").run(h("c"));
+  let calls = 0;
+  const out = await checkUnverified(db as any, async (list) => { calls++; return list.map((x) => ((x.params[0] as string) === h("a") ? { status: "0x1" } : null)); }, 100_000);
+  assert.equal(calls, 1);
+  assert.deepEqual(out, { checked: 2, confirmed: 1 }); // c already checked, d too new
+  const v = Object.fromEntries((db.prepare("SELECT hash, verified FROM txlog").all() as any[]).map((r) => [r.hash, r.verified]));
+  assert.equal(v[h("a")], 1);
+  assert.equal(v[h("b")], 0); // unknown to Celo after an hour: not paid for again
+  assert.equal(v[h("d")], null);
+});

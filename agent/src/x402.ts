@@ -106,3 +106,30 @@ export async function confirmOnchain(hash: string): Promise<boolean> {
 
 /** The address Imprest's x402 checks are paid from (fund it with a little USD₮ on Celo). */
 export const x402Address = () => (process.env.X402_KEY ? privateKeyToAccount(process.env.X402_KEY as Hex).address : null);
+
+type Db = { prepare(sql: string): { all(...a: unknown[]): unknown[]; run(...a: unknown[]): unknown } };
+
+/**
+ * Confirms every transaction not checked yet, in ONE paid call: up to 2000 receipts for $0.01.
+ * Runs at start-up and every few minutes, so past transactions (and any whose own check failed,
+ * e.g. while the x402 wallet was empty) get checked too. A hash Celo doesn't know after an hour
+ * is marked not confirmed, so it isn't paid for again and again.
+ */
+export async function checkUnverified(db: Db, rpc = paidRpc, nowSec = Math.floor(Date.now() / 1000)): Promise<{ checked: number; confirmed: number }> {
+  const rows = db
+    .prepare("SELECT hash, created_at FROM txlog WHERE verified IS NULL AND hash LIKE '0x%' AND length(hash) = 66 AND created_at < ? ORDER BY created_at LIMIT 2000")
+    .all(nowSec - 60) as { hash: string; created_at: number }[];
+  if (!rows.length) return { checked: 0, confirmed: 0 };
+  const receipts = await rpc(rows.map((r) => ({ method: "eth_getTransactionReceipt", params: [r.hash] })));
+  let confirmed = 0;
+  rows.forEach((r, i) => {
+    const rc = receipts[i] as { status?: string } | null | undefined;
+    if (rc?.status) {
+      const ok = rc.status === "0x1";
+      if (ok) confirmed++;
+      db.prepare("UPDATE txlog SET verified = ? WHERE hash = ?").run(ok ? 1 : 0, r.hash);
+    } else if (r.created_at < nowSec - 3600) db.prepare("UPDATE txlog SET verified = 0 WHERE hash = ?").run(r.hash);
+  });
+  console.log(`[x402] checked ${rows.length} past transaction${rows.length === 1 ? "" : "s"} in one call via Chainstack on buy ($0.01 USD₮): ${confirmed} confirmed`);
+  return { checked: rows.length, confirmed };
+}

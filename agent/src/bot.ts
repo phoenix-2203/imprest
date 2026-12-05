@@ -1,3 +1,4 @@
+import { checkUnverified } from "./x402.js";
 import { CURRENCIES } from "./currencies.js";
 import { Bot, InlineKeyboard, type Context } from "grammy";
 import { existsSync, mkdirSync, writeFileSync, readFileSync } from "node:fs";
@@ -598,6 +599,8 @@ export function makeBot(deps: Deps): Bot & { hooks: BotHooks } {
 
   /** Every few minutes: record change sent back. Mondays ~08:00 Lagos: weekly summary to owners. */
   async function tick() {
+    // Independent x402 check of anything not confirmed yet (one paid call covers them all).
+    if (process.env.X402_CONFIRM !== "off") await checkUnverified(db).catch((e) => console.error("[x402] batch check failed:", String(e?.message ?? e).slice(0, 200)));
     const live = db.prepare("SELECT * FROM businesses WHERE policy IS NOT NULL").all() as Business[];
     for (const b of live) {
       try {
