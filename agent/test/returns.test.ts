@@ -146,3 +146,21 @@ test("member page: payout currencies to pick from (theirs first), and change owe
   assert.equal(me.currencies.length, Object.keys(CURRENCIES).length);
   assert.deepEqual(me.owed, [{ currency: "USDT", amount: 2, token: { address: TOKENS.USDT, decimals: 6 } }]);
 });
+
+test("swap-backs go on the public log as Textile conversions, including ones recorded before", async () => {
+  const { logSwapBack, backfillSwapBacks } = await import("../src/onchain.js");
+  const db = openDb("/tmp", ":memory:");
+  db.prepare("INSERT INTO businesses (name, wallet, owner_token, created_at) VALUES ('Mini kitchen', '0x951121D4eb582B9a964eBEc9c16BC29E48892DBb', 'o', 1)").run();
+  const h = (c: string) => `0x${c.repeat(64)}`;
+  logSwapBack(db, 1, h("a"), "cNGN", 5000, 3.41);
+  assert.equal(backfillSwapBacks(db), 0); // a fresh server: no sweeps table yet, nothing to copy, no crash
+  db.prepare("INSERT INTO sweeps (business_id, currency, amount, outcome, tx, usd, created_at) VALUES (1, 'wBRL', 5.7, 'swapped', ?, 1.01, 7)").run(h("b"));
+  db.prepare("INSERT INTO sweeps (business_id, currency, amount, outcome, tx, usd, created_at) VALUES (1, 'cNGN', 5000, 'swapped', ?, 3.41, 8)").run(h("a"));
+  assert.equal(backfillSwapBacks(db), 1); // the one not already logged
+  assert.equal(backfillSwapBacks(db), 0); // once
+  const rows = db.prepare("SELECT hash, kind, detail FROM txlog ORDER BY detail").all() as any[];
+  assert.deepEqual(rows.map((r) => [r.kind, r.detail]), [
+    ["swapback", "5,000 cNGN -> 3.41 USDT"],
+    ["swapback", "5.7 wBRL -> 1.01 USDT"],
+  ]);
+});

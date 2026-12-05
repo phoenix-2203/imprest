@@ -1,3 +1,4 @@
+import { logSwapBack } from "./onchain.js";
 import type { Address, Hex } from "viem";
 import type { DatabaseSync } from "node:sqlite";
 import { conversionCalls, type Call, type FirmQuote } from "./textile.js";
@@ -80,6 +81,7 @@ export async function sweep(d: SweepDeps, b: Business): Promise<SweepResult[]> {
         await d.reportSwap(q, tx).catch(() => {});
         const usd = Number(q.buyAmount) / 1e6;
         d.db.prepare("INSERT INTO sweeps (business_id, currency, amount, outcome, tx, usd, created_at) VALUES (?, ?, ?, 'swapped', ?, ?, ?)").run(b.id, code, amount, tx, usd, now());
+        logSwapBack(d.db, b.id, tx, code, amount, usd);
         await d.tellOwner?.(b, `Swapped ${money(code, amount)} returned by a member back to ${money("USDT", Math.round(usd * 100) / 100)} USD₮ in the float.`).catch(() => {});
         out.push({ currency: code, amount, outcome: "swapped", tx, usd });
       } catch (e: any) {

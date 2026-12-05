@@ -34,6 +34,11 @@ serve({ fetch: app.fetch, port: config.port, hostname: process.env.HOST ?? "127.
 );
 // NO_BOT=1 serves the web and API only (e.g. a local dashboard while the VPS runs the bot).
 {
+  const { backfillSwapBacks } = await import("./onchain.js");
+  const n = backfillSwapBacks(db);
+  if (n) console.log(`[sweep] ${n} earlier swap-back${n === 1 ? "" : "s"} added to the public log`);
+}
+{
   const { x402Address } = await import("./x402.js");
   const a = x402Address();
   console.log(process.env.X402_CONFIRM === "off" ? "[x402] checks off (X402_CONFIRM=off)" : a ? `[x402] checks paid from ${a} (keep a little USD₮ there)` : "[x402] checks paid by the buy CLI");

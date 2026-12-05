@@ -25,7 +25,7 @@ export function tally(p: Proof): { real: Tally; team: Tally } {
       paid: sumsByCurrency(payouts.map((t) => t.detail)),
       staff: new Set(payouts.map((t) => t.counterparty?.toLowerCase()).filter(Boolean)).size,
       // v1 logged swaps separately; v2 swaps happen inside a payout in any currency but dollars.
-      conversions: rows.filter((t) => t.kind === "convert").length + payouts.filter((t) => { const a = amountIn(t.detail); return !!a && a.prefix !== "$" && !rows.some((c) => c.kind === "convert" && c.hash === t.hash); }).length,
+      conversions: rows.filter((t) => t.kind === "convert" || t.kind === "swapback").length + payouts.filter((t) => { const a = amountIn(t.detail); return !!a && a.prefix !== "$" && !rows.some((c) => c.kind === "convert" && c.hash === t.hash); }).length,
       retirements: rows.filter((t) => t.kind === "retire").length,
       bills: rows.filter((t) => t.kind === "bill").length,
       x402: rows.filter((t) => t.verified === 1).length,
@@ -45,7 +45,7 @@ export function tractionHtml(p: Proof) {
     <dl class="imp-kpis" aria-label="${who}">
       ${kpi("Tagged transactions on Celo", String(t.tx))}
       ${kpi("Paid to people", esc(t.paid), `${t.payouts} payout${t.payouts === 1 ? "" : "s"} · ${t.staff} ${t.staff === 1 ? "person" : "people"}`)}
-      ${kpi("Textile FX conversions", String(t.conversions), "USD₮ → local stablecoins")}
+      ${kpi("Textile FX conversions", String(t.conversions), "USD₮ ⇄ local stablecoins, both ways")}
       ${kpi("Advances retired", String(t.retirements), "closed with proof of the spend")}
       ${kpi("Confirmed via x402 on buy", String(t.x402), "paid RPC check per tx")}
     </dl>`;

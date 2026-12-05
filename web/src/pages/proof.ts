@@ -9,6 +9,7 @@ const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySele
 
 const KIND: Record<string, { label: string; proves: string }> = {
   convert: { label: "Conversion", proves: "USD₮ from the float swapped for a local stablecoin on Textile FX at a firm quote, in one transaction. On group floats the swap happens inside the payout itself." },
+  swapback: { label: "Swap back", proves: "Money a member returned, in a local stablecoin, swapped back to USD₮ on Textile FX at a firm quote (the sell side of the same service), so the float stays in dollars." },
   disburse: { label: "Payout", proves: "A registered member paid in their own stablecoin through the group's rules contract, inside their per-request, daily and group caps." },
   retire: { label: "Retirement", proves: "An advance closed against a receipt: the receipt's hash and the amount it supports are written on Celo." },
   revoke: { label: "Revoke", proves: "The owner switched the agent off: its session key was removed from the group wallet in one transaction, so it can't pay anything." },
@@ -40,7 +41,7 @@ async function tagged(hash: string): Promise<boolean | null> {
 }
 
 const amountOf = (t: ProofTx) => {
-  if (t.kind === "convert") return t.detail?.replace("->", "→").replace("USDT", "USD₮") ?? "";
+  if (t.kind === "convert" || t.kind === "swapback") return t.detail?.replace("->", "→").replace("USDT", "USD₮") ?? "";
   const a = amountIn(t.detail);
   return a ? `${a.prefix}${a.n.toLocaleString("en-US", { minimumFractionDigits: Number.isInteger(a.n) ? 0 : 2, maximumFractionDigits: 2 })}` : "";
 };
@@ -50,6 +51,7 @@ const what = (t: ProofTx) => {
   if (t.kind === "retire" && /accepted by the owner/.test(t.detail ?? "")) return `receipt checked by the owner: ${t.detail}`;
   if (t.kind === "retire") return `proof for ${(t.detail ?? "").replace(AMOUNT_RE, "").replace(/^\s*of\s*/, "an advance of ")}`;
   if (t.kind === "convert") return "float top-up for a payout";
+  if (t.kind === "swapback") return "returned money swapped back to USD₮ on Textile FX";
   if (t.kind === "revoke") return "agent key revoked by the owner";
   return t.detail ?? "";
 };

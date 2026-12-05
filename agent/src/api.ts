@@ -8,7 +8,7 @@ import { buildBook, bookCsv, bookHtml } from "./report.js";
 import { records, recordsCsv, slipHtml, statementHtml, viewerFor } from "./slip.js";
 import { token, now, type Business, type Staff } from "./db.js";
 import { fromUnits } from "./chain.js";
-import { changeOwed, owedByCurrency, owedToMember, recordReturnTx } from "./onchain.js";
+import { changeOwed, owedByCurrency, owedToMember, recordReturnTx, logSwapBack } from "./onchain.js";
 import { keyCanSell } from "./sweep.js";
 import { conversionCalls, type FirmQuote } from "./textile.js";
 import { fiddle, type FiddleCase } from "./demo.js";
@@ -220,7 +220,7 @@ export function makeApi(d: ApiDeps): Hono {
    * Returned money the agent's key can't swap back (keys from before returns existed): the owner does it with
    * the passkey. This prices selling the whole balance of one currency for USD₮ and hands back the calls.
    */
-  const ownerQuotes = new Map<string, { q: FirmQuote; businessId: number; at: number }>();
+  const ownerQuotes = new Map<string, { q: FirmQuote; businessId: number; token: string; at: number }>();
   app.post("/api/me/swap-back", async (c) => {
     const b = owner(c);
     if (!b) return c.json({ error: "unknown owner" }, 401);
@@ -232,7 +232,7 @@ export function makeApi(d: ApiDeps): Hono {
     if (bal === 0n) return c.json({ error: `There's no ${cur.name} in the group wallet.` }, 409);
     try {
       const q = await d.quoteSell(b.wallet as Address, cur.address, bal);
-      ownerQuotes.set(q.rfqId, { q, businessId: b.id, at: Date.now() });
+      ownerQuotes.set(q.rfqId, { q, businessId: b.id, token: cur.address, at: Date.now() });
       const calls = conversionCalls(q, cur.address).map((x) => ({ to: x.to, data: x.data, value: x.value.toString() }));
       return c.json({ rfqId: q.rfqId, sell: Number(bal) / 10 ** cur.decimals, usd: Number(q.buyAmount) / 1e6, expiresAt: q.expiresAt, calls });
     } catch (e: any) {
@@ -248,6 +248,9 @@ export function makeApi(d: ApiDeps): Hono {
     if (!held || held.businessId !== b.id || !tx || !/^0x[0-9a-fA-F]{64}$/.test(tx)) return c.json({ error: "unknown swap" }, 404);
     ownerQuotes.delete(rfqId!);
     await d.reportSwap?.(held.q, tx as `0x${string}`).catch(() => {});
+    // On the public log too: the returned money, swapped back to USD₮ on Textile FX.
+    const cur = Object.values(CURRENCIES).find((x) => x.address.toLowerCase() === held.token.toLowerCase());
+    if (cur) logSwapBack(db, b.id, tx, cur.code, Number(held.q.takerPays) / 10 ** cur.decimals, Number(held.q.buyAmount) / 1e6, d.engine.isTeam?.(b.wallet) ? 1 : 0);
     return c.json({ ok: true });
   });
 

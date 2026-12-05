@@ -161,3 +161,28 @@ export function owedToMember(db: DatabaseSync, staffId: number): { requestId: nu
     requestId: r.id, currency: r.currency ?? "cNGN", amount: r.settle_amount, purpose: r.purpose,
   }));
 }
+
+/**
+ * A returned local stablecoin swapped back to USD₮ on Textile FX (the sell side of the same service),
+ * written to the public log like any other transaction: "5,000 cNGN -> 3.41 USDT".
+ */
+export function logSwapBack(db: DatabaseSync, businessId: number, hash: string, code: string, amount: number, usd: number, team = 0) {
+  const fmt = (n: number, dp: number) => n.toLocaleString("en-US", { maximumFractionDigits: dp });
+  db.prepare("INSERT OR IGNORE INTO txlog (hash, business_id, kind, detail, counterparty, team, created_at) VALUES (?, ?, 'swapback', ?, NULL, ?, ?)").run(
+    hash, businessId, `${fmt(amount, 2)} ${code} -> ${fmt(usd, 2)} USDT`, team, Math.floor(Date.now() / 1000),
+  );
+}
+
+/** Swap-backs recorded before they were logged publicly: copied from the sweeps table, once. */
+export function backfillSwapBacks(db: DatabaseSync): number {
+  db.exec(`CREATE TABLE IF NOT EXISTS sweeps (id INTEGER PRIMARY KEY, business_id INTEGER, currency TEXT, amount REAL, outcome TEXT, tx TEXT, usd REAL, note TEXT, created_at INTEGER)`);
+  const rows = db
+    .prepare("SELECT business_id, currency, amount, tx, usd, created_at FROM sweeps WHERE outcome = 'swapped' AND tx IS NOT NULL AND tx NOT IN (SELECT hash FROM txlog)")
+    .all() as { business_id: number; currency: string; amount: number; tx: string; usd: number; created_at: number }[];
+  const fmt = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 2 });
+  for (const r of rows)
+    db.prepare("INSERT OR IGNORE INTO txlog (hash, business_id, kind, detail, counterparty, team, created_at) VALUES (?, ?, 'swapback', ?, NULL, 0, ?)").run(
+      r.tx, r.business_id, `${fmt(r.amount)} ${r.currency} -> ${fmt(r.usd ?? 0)} USDT`, r.created_at,
+    );
+  return rows.length;
+}
