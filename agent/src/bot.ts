@@ -131,7 +131,7 @@ export function makeBot(deps: Deps): Bot & { hooks: BotHooks } {
       const back = reading.returned ?? 0;
       const text =
         reading.kind === "returned"
-          ? `${s.name} returned the whole ${reqMoney(r, r.amount)} (${r.purpose}) to the team wallet; the advance is closed.${r.currency && r.currency !== "USDT" ? " It's being swapped back to USD₮." : ""}\n${tx(r.retire_tx)}`
+          ? `${s.name} returned the whole ${reqMoney(r, r.amount)} (${r.purpose}) to the group wallet; the advance is closed.${r.currency && r.currency !== "USDT" ? " It's being swapped back to USD₮." : ""}\n${tx(r.retire_tx)}`
           : `${s.name} retired ${reqMoney(r, r.amount)} with a receipt for ${reqMoney(r, r.receipt_amount ?? 0)}${back > 0 ? `; ${reqMoney(r, back)} sent back with it` : change > 0 ? `; ${reqMoney(r, change)} change to come back` : ""}.\n${tx(r.retire_tx)}`;
       if (b.owner_tg_id && r.receipt_path && existsSync(r.receipt_path)) {
         await bot.api.sendPhoto(b.owner_tg_id, new InputFile(readFileSync(r.receipt_path)), { caption: text }).catch(() => tellOwner(b, text));
@@ -158,11 +158,11 @@ export function makeBot(deps: Deps): Bot & { hooks: BotHooks } {
       db.prepare("UPDATE staff SET tg_id = ? WHERE id = ?").run(me, s.id);
       const b = business(s.business_id);
       return ctx.reply(
-        `Hi ${s.name}, you're on ${b.name}'s ${b.version === 2 ? "team float" : "petty cash"}: up to ${limitMoney(b, s.per_request)} per request, ${limitMoney(b, s.daily)} a day, paid in ${currency(memberCur(b, s)).name}.\n\nTap what you need below, or just type it ("40 team lunch"). Money goes to your wallet in ${currency(memberCur(b, s)).name}${config.bills ? "; airtime and light are paid straight to the biller" : ""}. After spending it, send the payment's transaction hash or a photo of the receipt.\n\n/menu brings these buttons back any time.`,
+        `Hi ${s.name}, you're on ${b.name}'s ${b.version === 2 ? "group float" : "petty cash"}: up to ${limitMoney(b, s.per_request)} per request, ${limitMoney(b, s.daily)} a day, paid in ${currency(memberCur(b, s)).name}.\n\nTap what you need below, or just type it ("40 team lunch"). Money goes to your wallet in ${currency(memberCur(b, s)).name}${config.bills ? "; airtime and light are paid straight to the biller" : ""}. After spending it, send the payment's transaction hash or a photo of the receipt.\n\n/menu brings these buttons back any time.`,
         { reply_markup: menuFor(s) },
       );
     }
-    return ctx.reply("Imprest runs team spending: one dollar float, each member paid in their own currency. Ask your team's owner for your invite link.");
+    return ctx.reply("Imprest runs group spending: one dollar float, each member paid in their own currency. Ask your group's owner for your invite link.");
   });
 
   async function limitsText(s: Staff) {
@@ -188,7 +188,7 @@ export function makeBot(deps: Deps): Bot & { hooks: BotHooks } {
 
   bot.command("limits", async (ctx) => {
     const s = staffOf(ctx);
-    if (!s) return ctx.reply("You're not on a team yet. Ask the owner for your invite link.");
+    if (!s) return ctx.reply("You're not in a group yet. Ask the owner for your invite link.");
     return ctx.reply(await limitsText(s));
   });
 
@@ -258,7 +258,7 @@ export function makeBot(deps: Deps): Bot & { hooks: BotHooks } {
           : after?.settle === "forgiven"
             ? `The owner accepted your receipt at ${reqMoney(r, after.receipt_amount ?? 0)} and forgave the ${reqMoney(r, after.settle_amount ?? 0)} left over. You owe nothing.`
             : after?.settle === "owed_to_member"
-              ? `The owner accepted your ${reqMoney(r, after.receipt_claimed ?? 0)} receipt. The team owes you ${reqMoney(r, after.settle_amount ?? 0)}; you'll get it back here.`
+              ? `The owner accepted your ${reqMoney(r, after.receipt_claimed ?? 0)} receipt. The group owes you ${reqMoney(r, after.settle_amount ?? 0)}; you'll get it back here.`
               : `The owner accepted your receipt. The ${reqMoney(r, r.amount)} advance is closed.`;
       const o = accept && after?.settle === "owed" ? owedNow(db, s.id) : null;
       await bot.api.sendMessage(s.tg_id, text, { reply_markup: o ? returnButton(s.invite_token, o.amount, o.currency) : undefined }).catch(() => {});
@@ -268,17 +268,17 @@ export function makeBot(deps: Deps): Bot & { hooks: BotHooks } {
     else console.log(`[receipt] #${id} rejected by the owner | ${out.message.split("\n")[0]}`);
     const b = business(r.business_id);
     if (out.ok && after?.settle === "owed_to_member")
-      await tellOwner(b, `The team owes ${s.name} ${reqMoney(r, after.settle_amount ?? 0)} for the over-spend on ${r.purpose}.`, new InlineKeyboard().text(`Pay it back now`, `pb:${r.id}`));
+      await tellOwner(b, `The group owes ${s.name} ${reqMoney(r, after.settle_amount ?? 0)} for the over-spend on ${r.purpose}.`, new InlineKeyboard().text(`Pay it back now`, `pb:${r.id}`));
     return out;
   }
 
-  /** The owner pays a member back what an over-spent receipt left the team owing them. */
+  /** The owner pays a member back what an over-spent receipt left the group owing them. */
   async function ownerPaysBack(id: number): Promise<Outcome> {
     const r = getRequest(deps, id);
     if (!r) return { ok: false, message: "No such request." };
     const out = await payBack(deps, id);
     const s = staffById(r.staff_id);
-    if (out.ok && s.tg_id) await bot.api.sendMessage(s.tg_id, `The team paid you back ${reqMoney(r, r.settle_amount ?? 0)} for the over-spend on ${r.purpose}.\n${tx(out.request?.pay_tx)}`, { link_preview_options: { is_disabled: true } }).catch(() => {});
+    if (out.ok && s.tg_id) await bot.api.sendMessage(s.tg_id, `The group paid you back ${reqMoney(r, r.settle_amount ?? 0)} for the over-spend on ${r.purpose}.\n${tx(out.request?.pay_tx)}`, { link_preview_options: { is_disabled: true } }).catch(() => {});
     return out;
   }
 
@@ -368,7 +368,7 @@ export function makeBot(deps: Deps): Bot & { hooks: BotHooks } {
 
   bot.on("message:photo", async (ctx) => {
     const s = staffOf(ctx);
-    if (!s) return ctx.reply("You're not on a team yet. Ask the owner for your invite link.");
+    if (!s) return ctx.reply("You're not in a group yet. Ask the owner for your invite link.");
     const open = db.prepare("SELECT * FROM requests WHERE staff_id = ? AND status IN ('paid','review') ORDER BY paid_at ASC LIMIT 1").get(s.id) as PettyRequest | undefined;
     if (!open) return ctx.reply("You have no open advance to prove. Ask for money first.", { reply_markup: menuFor(s) });
     const saved = await saveReceipt(ctx);
@@ -407,7 +407,7 @@ export function makeBot(deps: Deps): Bot & { hooks: BotHooks } {
     return judgeHeld(ctx, key, p.reading?.amount ?? null);
   });
 
-  /** The AI is on for this team (key set, not switched off on the server or by the owner). */
+  /** The AI is on for this group (key set, not switched off on the server or by the owner). */
   const aiOn = (s: Staff) => (process.env.GROQ_API_KEY ? (process.env.AI_CHAT ?? "on") !== "off" && (business(s.business_id) as any).ai_chat !== 0 : false);
 
   /** What the AI may know: this member's own situation, from the system. No other member, no keys, no links. */
@@ -442,7 +442,7 @@ export function makeBot(deps: Deps): Bot & { hooks: BotHooks } {
   const remember = (key: string, ...turns: Turn[]) => chats.set(key, { at: Date.now(), turns: [...recent(key), ...turns].slice(-6) });
   const forget = (key: string) => chats.delete(key);
 
-  /** Where a member stands, from the records (what they owe, what's open, what the team owes them). */
+  /** Where a member stands, from the records (what they owe, what's open, what the group owes them). */
   function statusText(s: Staff): string {
     const open = db.prepare("SELECT amount, currency, purpose FROM requests WHERE staff_id = ? AND status = 'paid' ORDER BY paid_at").all(s.id) as any[];
     const rev = db.prepare("SELECT amount, currency, purpose FROM requests WHERE staff_id = ? AND status = 'review'").all(s.id) as any[];
@@ -452,7 +452,7 @@ export function makeBot(deps: Deps): Bot & { hooks: BotHooks } {
       ...open.map((r) => `• Open advance: ${money(r.currency ?? "cNGN", r.amount)} for ${r.purpose}. Prove it (the payment's transaction hash or a receipt photo), or send it back if you didn't use it.`),
       ...rev.map((r) => `• Receipt with the owner: ${money(r.currency ?? "cNGN", r.amount)} for ${r.purpose}.`),
       ...owes.map((o) => `• Change to send back: ${money(o.currency, o.amount)}.`),
-      ...them.map((o) => `• The team owes you ${money(o.currency, o.amount)} (over-spend on ${o.purpose}).`),
+      ...them.map((o) => `• The group owes you ${money(o.currency, o.amount)} (over-spend on ${o.purpose}).`),
     ];
     return lines.length ? `Here's where you stand:\n${lines.join("\n")}` : "You're all clear: nothing open, nothing owed either way.";
   }
@@ -490,7 +490,7 @@ export function makeBot(deps: Deps): Bot & { hooks: BotHooks } {
         const open = db.prepare("SELECT 1 FROM requests WHERE staff_id = ? AND status = 'paid'").get(s.id);
         const url = returnAllUrl(s);
         if (!open) await ctx.reply("You have no open advance to send back.", { reply_markup: menuFor(s) });
-        else await ctx.reply("Send the whole advance back to the team wallet here; it closes as returned in full.", url ? { reply_markup: new InlineKeyboard().url("↩️ Return it all", url) } : {});
+        else await ctx.reply("Send the whole advance back to the group wallet here; it closes as returned in full.", url ? { reply_markup: new InlineKeyboard().url("↩️ Return it all", url) } : {});
         return true;
       }
       case "return_change": {
@@ -539,7 +539,7 @@ export function makeBot(deps: Deps): Bot & { hooks: BotHooks } {
 
   bot.on("message:text", async (ctx) => {
     const s = staffOf(ctx);
-    if (!s) return ctx.reply("You're not on a team yet. Ask the owner for your invite link.");
+    if (!s) return ctx.reply("You're not in a group yet. Ask the owner for your invite link.");
     // A transaction hash anywhere in the message (bare or in an explorer link) is proof of a spend, whatever
     // else the member was in the middle of.
     const hash = txHashIn(ctx.message.text);

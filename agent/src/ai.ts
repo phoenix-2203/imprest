@@ -113,7 +113,7 @@ export type Facts = {
   waitingForReceiptAmount?: boolean;
 };
 
-const SYSTEM = `You are the message reader for Imprest, a team expense app on Celo. A team owner keeps a dollar float; members ask for money for team spending, then prove the spend (a payment's transaction hash, or a receipt photo the owner checks).
+const SYSTEM = `You are the message reader for Imprest, a group expense app on Celo. A group owner keeps a dollar float; members ask for money for group spending, then prove the spend (a payment's transaction hash, or a receipt photo the owner checks).
 
 Your only job: turn ONE member message into ONE JSON object. You never move money, approve, promise, or decide anything; the app does that after the member taps Yes.
 

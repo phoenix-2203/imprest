@@ -20,14 +20,14 @@ Card payment approved
 Ref 000013261129143209004512345678
 Thank you`;
 
-// A dollar team member: limits in USD₮ and paid in USD₮, so the demo needs no exchange quote.
+// A dollar group member: limits in USD₮ and paid in USD₮, so the demo needs no exchange quote.
 const PER_REQUEST = 50;
 const DAILY = 120;
 const N = (n: number) => BigInt(Math.round(n * 1_000_000));
 
 function store() {
   const db = openDb("/tmp", ":memory:");
-  db.prepare("INSERT INTO businesses (name, wallet, policy, session_json, approval_over, owner_token, created_at, version) VALUES ('Demo team', ?, ?, '{}', 100, 'demo', ?, 2)").run(
+  db.prepare("INSERT INTO businesses (name, wallet, policy, session_json, approval_over, owner_token, created_at, version) VALUES ('Demo group', ?, ?, '{}', 100, 'demo', ?, 2)").run(
     "0x00000000000000000000000000000000000d3e01",
     "0x00000000000000000000000000000000000d3e02",
     now(),

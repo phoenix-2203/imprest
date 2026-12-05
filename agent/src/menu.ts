@@ -123,7 +123,7 @@ export function installMenu(
       if (d.step === "amount") return show(ctx, "How much? Tap one or type the amount.", amountKb("electricity"));
     }
     const bill = billOf(d)!;
-    return show(ctx, `Please confirm:\n\n${d.flow === "airtime" ? "📱" : "💡"} ${describeBill(bill)}\n\nPaid straight from the team float. No receipt needed.`, confirmKb());
+    return show(ctx, `Please confirm:\n\n${d.flow === "airtime" ? "📱" : "💡"} ${describeBill(bill)}\n\nPaid straight from the group float. No receipt needed.`, confirmKb());
   }
   const confirmKb = () => new InlineKeyboard().text("✅ Confirm", "f:ok").text("✏️ Change amount", "f:amt").row().text("✖ Cancel", "f:x");
   const billOf = (d: Draft): Bill | null =>
@@ -133,7 +133,7 @@ export function installMenu(
 
   bot.command("menu", async (ctx) => {
     const s = h.staffOf(ctx);
-    if (!s) return ctx.reply("You're not on a team yet. Ask the owner for your invite link.");
+    if (!s) return ctx.reply("You're not in a group yet. Ask the owner for your invite link.");
     clear(ctx);
     return ctx.reply("What do you need?", { reply_markup: h.menuFor(s) });
   });

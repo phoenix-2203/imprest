@@ -11,7 +11,7 @@
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="preload" href="/fonts/geist.woff2" as="font" type="font/woff2" crossorigin />
     <title>Proof · every transaction Imprest sent · Imprest</title>
-    <meta name="description" content="Every transaction Imprest sent on Celo mainnet: conversions, payouts, retirements and bills, with team tests labelled and the attribution tag checked." />
+    <meta name="description" content="Every transaction Imprest sent on Celo mainnet: conversions, payouts, retirements and bills, with our own tests labelled and the attribution tag checked." />
   </head>
   <body>
     <main id="main">
@@ -19,7 +19,7 @@
         <div class="imp-wrap">
           <p class="imp-eyebrow">Proof · Celo mainnet · live</p>
           <h1>Every transaction Imprest sent.</h1>
-          <p class="imp-lead">Conversions, payouts, retirements and bills, each linked to Celoscan. Our own tests are labelled <span class="imp-tag">team</span> and never counted as users. Your browser checks each transaction for our attribution tag itself.</p>
+          <p class="imp-lead">Conversions, payouts, retirements and bills, each linked to Celoscan. Our own tests are labelled <span class="imp-tag">test</span> and never counted as users. Your browser checks each transaction for our attribution tag itself.</p>
           <h2 class="imp-sr">Traction</h2>
           <div id="top"><span class="imp-skel" style="height:180px"></span></div>
           <div class="imp-grid imp-grid--2 imp-pf-ids" id="ids"></div>
@@ -31,14 +31,14 @@
             <h2 id="ledger-h">The ledger <span class="imp-muted imp-pf-count" id="count"></span></h2>
             <div class="imp-pf-filters">
               <label class="imp-field"><span>Type</span><select class="imp-input" id="fType"><option value="">All types</option><option value="convert">Conversions</option><option value="disburse">Payouts</option><option value="retire">Retirements</option><option value="revoke">Revokes</option></select></label>
-              <label class="imp-field"><span>Who</span><select class="imp-input" id="fWho"><option value="">Everyone</option><option value="real">Real users</option><option value="team">Team tests</option></select></label>
+              <label class="imp-field"><span>Who</span><select class="imp-input" id="fWho"><option value="">Everyone</option><option value="real">Real users</option><option value="team">Our tests</option></select></label>
               <label class="imp-field"><span>Month</span><select class="imp-input" id="fMonth"><option value="">All months</option></select></label>
             </div>
           </div>
           <div class="imp-ledger-wrap">
             <table class="imp-ledger imp-ledger--stack">
               <caption class="imp-sr">Every Imprest transaction on Celo</caption>
-              <thead><tr><th>When</th><th>Type</th><th>Team</th><th>What</th><th class="imp-r">Amount</th><th>x402</th><th>Tag</th><th>Celo</th></tr></thead>
+              <thead><tr><th>When</th><th>Type</th><th>Group</th><th>What</th><th class="imp-r">Amount</th><th>x402</th><th>Tag</th><th>Celo</th></tr></thead>
               <tbody id="rows"><tr><td colspan="8"><span class="imp-skel" style="height:8rem"></span></td></tr></tbody>
               <tfoot id="foot"></tfoot>
             </table>
@@ -48,7 +48,7 @@
       <section class="imp-section" aria-labelledby="dec-h">
         <div class="imp-wrap">
           <h2 id="dec-h">Owner decisions with no transaction</h2>
-          <p class="imp-muted">Receipt photos are checked by the team's owner. Accepting one closes the advance on Celo (in the ledger above, with what was spent, forgiven or owed). Rejecting a receipt, or forgiving change later, sends nothing on Celo, so it's listed here.</p>
+          <p class="imp-muted">Receipt photos are checked by the group's owner. Accepting one closes the advance on Celo (in the ledger above, with what was spent, forgiven or owed). Rejecting a receipt, or forgiving change later, sends nothing on Celo, so it's listed here.</p>
           <div id="decisions"><span class="imp-skel" style="height:3rem"></span></div>
         </div>
       </section>

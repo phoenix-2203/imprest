@@ -459,7 +459,7 @@ test("owner review: an over-spent receipt closes the advance in full and the tea
   assert.equal(ok.request?.receipt_amount, 5); // on chain: the whole advance spent
   assert.equal(ok.request?.receipt_claimed, 5.4);
   assert.equal(ok.request?.settle, "owed_to_member");
-  assert.match(ok.message, /team owes \$0\.40 back/);
+  assert.match(ok.message, /group owes \$0\.40 back/);
   assert.deepEqual(owedToMember(deps.db, 1).map((o) => [o.currency, o.amount]), [["USDT", 0.4]]);
   const before = batches.length;
   const paid = await payBack(deps, a.request!.id);

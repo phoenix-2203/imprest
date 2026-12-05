@@ -6,15 +6,15 @@ import { now, type Business } from "./db.js";
 
 /**
  * Returned money goes back to dollars. A v2 team's float is USD₮; payouts in other currencies are bought
- * and sent in one batch, so a payout currency sitting in the team wallet is money a member sent back.
+ * and sent in one batch, so a payout currency sitting in the group wallet is money a member sent back.
  * The agent sells it on Textile for USD₮ when its key allows that (keys granted since returns were added
  * can approve each payout currency to Textile, capped per day). Older keys can't: the owner is told once
- * and swaps it from the team page with the passkey.
+ * and swaps it from the group page with the passkey.
  */
 export type SweepDeps = {
   db: DatabaseSync;
   balanceOf(token: Address, wallet: Address): Promise<bigint>;
-  /** Textile quote selling exactly `sellUnits` of `token` for USD₮, the team wallet as taker. */
+  /** Textile quote selling exactly `sellUnits` of `token` for USD₮, the group wallet as taker. */
   quoteSell(taker: Address, token: Address, sellUnits: bigint): Promise<FirmQuote>;
   run(business: Business, calls: Call[]): Promise<Hex>;
   reportSwap(q: FirmQuote, tx: Hex): Promise<void>;
@@ -61,7 +61,7 @@ export async function sweep(d: SweepDeps, b: Business): Promise<SweepResult[]> {
         const told = d.db.prepare("SELECT 1 FROM sweeps WHERE business_id = ? AND currency = ? AND outcome = 'owner' AND amount = ?").get(b.id, code, amount);
         if (!told) {
           d.db.prepare("INSERT INTO sweeps (business_id, currency, amount, outcome, created_at) VALUES (?, ?, ?, 'owner', ?)").run(b.id, code, amount, now());
-          await d.tellOwner?.(b, `${money(code, amount)} returned by a member is in the team wallet. Swap it back to USD₮ from the team page with one passkey tap${d.publicUrl ? `: ${d.publicUrl}/owner.html` : "."}`).catch(() => {});
+          await d.tellOwner?.(b, `${money(code, amount)} returned by a member is in the group wallet. Swap it back to USD₮ from the group page with one passkey tap${d.publicUrl ? `: ${d.publicUrl}/owner.html` : "."}`).catch(() => {});
         }
         out.push({ currency: code, amount, outcome: "owner" });
         continue;

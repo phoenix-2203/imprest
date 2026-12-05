@@ -145,7 +145,7 @@ test("receipts and the full record: owner sees the team, a member only their own
   const bo = await add("Bo", "0x00000000000000000000000000000000000000a2");
   const rows = await a.request(`/records/${biz.ownerToken}.csv`);
   assert.equal(rows.status, 200);
-  assert.match(rows.headers.get("content-disposition") ?? "", /imprest-team-payouts/);
+  assert.match(rows.headers.get("content-disposition") ?? "", /imprest-group-payouts/);
   assert.match(await rows.text(), /^id,requested_utc,paid_utc,member/);
   assert.equal((await a.request(`/records/${ana}.csv`)).status, 200);
   assert.equal((await a.request(`/records/nope.csv`)).status, 404);

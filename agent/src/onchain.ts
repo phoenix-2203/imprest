@@ -130,7 +130,7 @@ export function changeOwed(db: DatabaseSync, staffId: number, code?: string): nu
   return (code ? all.find((x) => x.currency === code) : all[0])?.amount ?? 0;
 }
 
-/** Stores the transfers in `hash` from the member to the team wallet as change returned; each log once. */
+/** Stores the transfers in `hash` from the member to the group wallet as change returned; each log once. */
 export function recordReturns(db: DatabaseSync, b: Business, s: Staff, hash: string, transfers: { from: string; to: string; amount: number; logIndex?: number }[], code: string | null): number {
   ensureReturns(db);
   let total = 0;
@@ -155,7 +155,7 @@ export async function recordReturnTx(db: DatabaseSync, b: Business, s: Staff, ha
   return total;
 }
 
-/** What the team owes a member for receipts over their advance (accepted by the owner), not yet paid back. */
+/** What the group owes a member for receipts over their advance (accepted by the owner), not yet paid back. */
 export function owedToMember(db: DatabaseSync, staffId: number): { requestId: number; currency: string; amount: number; purpose: string }[] {
   return (db.prepare("SELECT id, currency, settle_amount, purpose FROM requests WHERE staff_id = ? AND settle = 'owed_to_member' AND paid_back_by IS NULL AND settle_amount > 0 ORDER BY id").all(staffId) as any[]).map((r) => ({
     requestId: r.id, currency: r.currency ?? "cNGN", amount: r.settle_amount, purpose: r.purpose,

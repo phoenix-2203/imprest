@@ -29,7 +29,7 @@ type Me = {
   open: { id: number; amount: number; currency?: string | null; purpose: string; paid_at: number; pay_tx: string | null }[];
   /** A receipt the owner is checking. */
   inReview?: { id: number; amount: number; currency?: string | null; purpose: string; receipt_amount: number | null }[];
-  /** Over-spends the owner accepted: the team owes the member this, paid back by the owner. */
+  /** Over-spends the owner accepted: the group owes the member this, paid back by the owner. */
   owedToThem?: { requestId: number; currency: string; amount: number; purpose: string }[];
   changeOwed: number; storeWallet: string; staffWallet: string; version?: number; currency?: string;
   token?: { address: string; decimals: number };
@@ -47,7 +47,7 @@ let cash = naira;
 let token: string = LOCAL.token;
 let cur = "cNGN";
 let team = false;
-/** Each request in its own currency: rows from before a store moved to team rules are naira. */
+/** Each request in its own currency: rows from before a store moved to group rules are naira. */
 const own = (r: { currency?: string | null }, n: number) => money(r.currency ?? "cNGN", n);
 function useMoney(me: Me) {
   if (me.version !== 2) return;
@@ -92,7 +92,7 @@ function hero(me: Me) {
   const left = me.leftToday;
   const canAsk = left == null ? me.perRequest : Math.min(me.perRequest, left);
   return `<section class="imp-st-hero" aria-labelledby="hi">
-    <p class="imp-eyebrow">${esc(me.business)} · ${team ? "team float" : "petty cash"}</p>
+    <p class="imp-eyebrow">${esc(me.business)} · ${team ? "group float" : "petty cash"}</p>
     <h1 id="hi">Hi ${esc(me.name)}</h1>
     ${me.open.length
       ? `<p class="imp-st-can">Retire your open advance to ask again.</p>`
@@ -123,7 +123,7 @@ function askCard(me: Me) {
       <label class="imp-field"><span id="askLabel">Amount${team ? ` in ${esc(cur === "USDT" ? "dollars (USD₮)" : `${CURRENCIES[cur]?.prefix ?? ""} (${token})`)}` : ""} and what it's for</span>
         <input class="imp-input imp-input--big" id="text" name="text" autocomplete="off" inputmode="text" placeholder="${esc(ex[0])}" required maxlength="200"></label>
       ${team ? `<p class="imp-small imp-muted" id="conv" aria-live="polite" style="margin:.35rem 0 0"${cur === "USDT" ? " hidden" : ""}>Getting today's rate…</p>` : ""}
-      <p class="imp-small imp-muted" style="margin:.35rem 0 0">Include tax and fees. Unspent change goes back to the team.</p>
+      <p class="imp-small imp-muted" style="margin:.35rem 0 0">Include tax and fees. Unspent change goes back to the group.</p>
       <div class="imp-chips" aria-label="Examples" id="exChips">${ex.map((e) => `<button type="button" class="imp-chip" data-ex="${esc(e)}">${esc(e)}</button>`).join("")}</div>
       <button class="imp-btn imp-btn--primary imp-btn--lg imp-btn--block" id="ask">${icon("send")}Ask</button>
     </form>
@@ -161,10 +161,10 @@ function openCard(me: Me) {
     </form>
     <div id="rcptOut" aria-live="polite"></div>
     <details class="imp-st-other" id="allBox"${autoReturnAll ? " open" : ""}><summary>Didn't use it? Return it all</summary>
-      <p class="imp-small">Send the whole ${own(o, o.amount)} back to ${esc(me.business)}'s team wallet. The advance closes as returned${(o.currency ?? "cNGN") !== "USDT" && team ? " and it's swapped back to USD₮" : ""}.</p>
+      <p class="imp-small">Send the whole ${own(o, o.amount)} back to ${esc(me.business)}'s group wallet. The advance closes as returned${(o.currency ?? "cNGN") !== "USDT" && team ? " and it's swapped back to USD₮" : ""}.</p>
       <div id="allWays"></div>
       <details class="imp-st-other"><summary>Sent it another way?</summary>
-        <p class="imp-small imp-muted">Send ${own(o, o.amount)} ${esc(CURRENCIES[team ? (o.currency ?? "USDT") : "cNGN"]?.name ?? "")} on the Celo network to the team wallet, then paste the transaction hash.</p>
+        <p class="imp-small imp-muted">Send ${own(o, o.amount)} ${esc(CURRENCIES[team ? (o.currency ?? "USDT") : "cNGN"]?.name ?? "")} on the Celo network to the group wallet, then paste the transaction hash.</p>
         <p class="imp-st-addr"><span class="imp-addr">${esc(me.storeWallet)}</span> ${copyBtn(me.storeWallet, "Copy address")}</p>
         <label class="imp-field"><span>Transaction hash</span><input class="imp-input" id="allHash" placeholder="0x…" autocomplete="off"></label>
         <button type="button" class="imp-btn imp-btn--ghost" id="allCheck" style="margin-top:.6rem">I've sent it</button>
@@ -180,7 +180,7 @@ function changeCard(me: Me) {
     <p>You owe <b class="imp-hl">${money(owedCur, me.changeOwed)}</b> from your last advance. It goes back to ${esc(me.business)}'s float.</p>
     <div id="retWays"></div>
     <details class="imp-st-other"><summary>Sent it another way?</summary>
-      <p class="imp-small imp-muted">Send ${money(owedCur, me.changeOwed)} ${esc(CURRENCIES[owedCur]?.name ?? owedCur)} on the Celo network to the team wallet, then paste the transaction hash.</p>
+      <p class="imp-small imp-muted">Send ${money(owedCur, me.changeOwed)} ${esc(CURRENCIES[owedCur]?.name ?? owedCur)} on the Celo network to the group wallet, then paste the transaction hash.</p>
       <p class="imp-st-addr"><span class="imp-addr">${esc(me.storeWallet)}</span> ${copyBtn(me.storeWallet, "Copy address")}</p>
       <label class="imp-field"><span>Transaction hash</span><input class="imp-input" id="retHash" placeholder="0x…" autocomplete="off"></label>
       <button type="button" class="imp-btn imp-btn--ghost" id="retCheck" style="margin-top:.6rem">I've sent it</button>
@@ -208,7 +208,7 @@ function resultHtml(r: { ok: boolean; message: string; status?: string; tx?: str
   const s = !r.ok ? "refused" : r.status ?? (kind === "receipt" ? "retired" : "paid");
   const checks =
     r.ok && kind === "ask" && (s === "paid" || s === "pending_approval")
-      ? `<ul class="imp-checks" data-tick><li>You're on ${esc(me.business)}'s ${team ? "team" : "staff list"}</li><li>Within your ${lim(me.perRequest)} limit</li><li>Within what's left for today</li><li>No advance waiting for proof</li>${s === "pending_approval" ? "<li data-wait>Above the owner's approval amount: asked the owner</li>" : ""}</ul>`
+      ? `<ul class="imp-checks" data-tick><li>You're on ${esc(me.business)}'s ${team ? "group" : "staff list"}</li><li>Within your ${lim(me.perRequest)} limit</li><li>Within what's left for today</li><li>No advance waiting for proof</li>${s === "pending_approval" ? "<li data-wait>Above the owner's approval amount: asked the owner</li>" : ""}</ul>`
       : "";
   return `<div class="imp-slip imp-st-result">
     ${checks}
@@ -219,7 +219,7 @@ function resultHtml(r: { ok: boolean; message: string; status?: string; tx?: str
 
 async function render(): Promise<void> {
   if (!invite) {
-    app.innerHTML = `<section class="imp-card"><h1 class="imp-st-h3">Open the link your team sent you</h1><p class="imp-muted">Your page lives at a private link. Ask the team's owner for it.</p></section>`;
+    app.innerHTML = `<section class="imp-card"><h1 class="imp-st-h3">Open the link your group sent you</h1><p class="imp-muted">Your page lives at a private link. Ask the group's owner for it.</p></section>`;
     return;
   }
   const me = await api<Me>(`/api/staff/${invite}`);
@@ -233,9 +233,9 @@ async function render(): Promise<void> {
     owedCur = first.currency;
   } else owedCur = cur;
   if (me.token) decimals = me.token.decimals;
-  document.title = `${me.business} · ${team ? "team float" : "petty cash"} · Imprest`;
+  document.title = `${me.business} · ${team ? "group float" : "petty cash"} · Imprest`;
   app.innerHTML = `${hero(me)}
-    ${(me.owedToThem ?? []).map((o) => `<section class="imp-card imp-st-note"><p>The team owes you <b>${esc(money(o.currency, o.amount))}</b> for the over-spend on ${esc(o.purpose)}. The owner pays it back; you'll see it here and on Telegram.</p></section>`).join("")}
+    ${(me.owedToThem ?? []).map((o) => `<section class="imp-card imp-st-note"><p>The group owes you <b>${esc(money(o.currency, o.amount))}</b> for the over-spend on ${esc(o.purpose)}. The owner pays it back; you'll see it here and on Telegram.</p></section>`).join("")}
     ${me.inReview?.length ? reviewCard(me) : me.open.length ? openCard(me) : askCard(me)}
     ${me.changeOwed > 0 ? changeCard(me) : ""}
     ${historyCard(me)}
@@ -450,7 +450,7 @@ async function render(): Promise<void> {
 }
 
 /**
- * Sends money back to the team wallet from the member's wallet: a connected wallet signs a plain token
+ * Sends money back to the group wallet from the member's wallet: a connected wallet signs a plain token
  * transfer, a phone without one opens this page inside a wallet app, a desktop gets a QR code. Used for
  * change and for returning a whole advance.
  */
@@ -542,7 +542,7 @@ async function sendBack(
   } else {
     const QRCode = (await import("qrcode")).default;
     const qr = await QRCode.toDataURL(eip681, { margin: 1, width: 220 });
-    ways.innerHTML = `<div class="imp-st-qr"><img src="${qr}" alt="QR code: send ${esc(show)} ${esc(name)} to the team wallet" width="180" height="180">
+    ways.innerHTML = `<div class="imp-st-qr"><img src="${qr}" alt="QR code: send ${esc(show)} ${esc(name)} to the group wallet" width="180" height="180">
       <p class="imp-small">Scan with your phone wallet; the amount and address are filled in. Or install a wallet extension (Rabby, MetaMask, Zerion…) and reload this page.</p></div>`;
   }
 }

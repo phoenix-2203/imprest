@@ -18,7 +18,7 @@ const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 const STAGES = [
   `<div class="imp-stage imp-stage--ask"><div class="imp-bubble imp-bubble--me imp-bubble--big">120 design assets</div><div class="imp-chips" aria-hidden="true"><span class="imp-chip">Ana · paid in wBRL</span><span class="imp-chip">Web</span><span class="imp-chip">Chat</span><span class="imp-chip">Any Celo wallet</span></div></div>`,
-  `<div class="imp-stage"><ul class="imp-checks" data-tick><li>Ana is on the team, paid in wBRL</li><li>R$120 ≈ $21.80, under her $50 limit</li><li>$78.20 left for her today</li><li>No advance waiting for proof</li></ul><p class="imp-stage__pay"><span class="imp-money imp-money--lg"><span class="imp-hl">R$120</span></span> wBRL to Ana's wallet ${stamp("paid", { lg: true, press: true })}</p></div>`,
+  `<div class="imp-stage"><ul class="imp-checks" data-tick><li>Ana is in the group, paid in wBRL</li><li>R$120 ≈ $21.80, under her $50 limit</li><li>$78.20 left for her today</li><li>No advance waiting for proof</li></ul><p class="imp-stage__pay"><span class="imp-money imp-money--lg"><span class="imp-hl">R$120</span></span> wBRL to Ana's wallet ${stamp("paid", { lg: true, press: true })}</p></div>`,
   `<div class="imp-stage imp-stage--receipt"><div class="imp-slip imp-stage__slip"><b>PAID ON CELO</b><span>29 Nov 2026 · 14:32</span><span>Ana → studio.eth</span><span class="imp-stage__total">TOTAL <b>R$112</b></span><span class="imp-mono imp-small">tx 0x9f21…c4e0</span></div><div><p>Read: <b>R$112</b> to a vendor, after the advance, from Ana's wallet.</p>${stamp("retired", { lg: true, press: true })}<p class="imp-muted imp-small">R$8 change to come back. That transaction can't close another advance.</p></div></div>`,
   `<div class="imp-stage"><table class="imp-ledger imp-ledger--mini"><thead><tr><th>Date</th><th>Who · what</th><th class="imp-r">Paid</th><th class="imp-r">USD₮</th></tr></thead><tbody>
     <tr data-write><td>27 Nov</td><td>Tunde · meetup tickets</td><td class="imp-r">${naira(40000)}</td><td class="imp-r">$27.60</td></tr>
@@ -71,7 +71,7 @@ type Step = { said: string; ok: boolean; status: string | null; reply: string; r
         const r = await api<{ steps: Step[] }>(`/api/demo/fiddle/${b.dataset.case}`);
         const last = r.steps[r.steps.length - 1];
         const verdict = !last.ok ? stamp("refused", { lg: true, press: true }) : last.status === "retired" ? stamp("retired", { lg: true, press: true }) : stamp(last.status ?? "paid", { lg: true, press: true });
-        out.innerHTML = `<p class="imp-eyebrow" style="margin-bottom:.75rem">Demo team · no real members</p>
+        out.innerHTML = `<p class="imp-eyebrow" style="margin-bottom:.75rem">Demo group · no real members</p>
           <ol class="imp-fiddle__log">${r.steps
             .map(
               (s) => `<li><p class="imp-fiddle__said"><span class="imp-muted">Alex:</span> ${esc(s.said)}</p>
@@ -103,12 +103,12 @@ function tracks(p: Proof | null) {
   const line = (text: string, ev: string) => `<li><span>${text}<br><span class="imp-small imp-muted">${ev}</span></span></li>`;
   $("#tracksGrid").innerHTML = `
     <article class="imp-card"><h3>Stablecoin Corridors</h3><p class="imp-muted imp-small">Textile FX · judged by Textile and Celo Core Co.</p><ul class="imp-checks">
-      ${line("USD₮ → member's currency on Textile FX, inside the product flow", `${realConv ? `real: ${txA(realConv.hash)} · ` : ""}first: ${txA(FACTS.teamStore.firstConversion.tx)} <span class="imp-tag">team</span>`)}
-      ${line("Stablecoins paid to people outside the team", realPayout ? `first real payout ${txA(realPayout.hash)}` : `first payout ${txA(FACTS.teamStore.firstPayout)} <span class="imp-tag">team</span> · real users on <a href="/proof.html">the proof page</a>`)}
+      ${line("USD₮ → member's currency on Textile FX, inside the product flow", `${realConv ? `real: ${txA(realConv.hash)} · ` : ""}first: ${txA(FACTS.teamStore.firstConversion.tx)} <span class="imp-tag">test</span>`)}
+      ${line("Stablecoins paid to people outside the group", realPayout ? `first real payout ${txA(realPayout.hash)}` : `first payout ${txA(FACTS.teamStore.firstPayout)} <span class="imp-tag">test</span> · real users on <a href="/proof.html">the proof page</a>`)}
       ${line("Taker only: no arbitrage, no self-trading", `quotes must settle on the reactor ${addrA(FACTS.textileReactor)}`)}
     </ul></article>
     <article class="imp-card"><h3>Smart Agentic Wallets</h3><p class="imp-muted imp-small">Altana · judged by Altana</p><ul class="imp-checks">
-      ${line("The agent acts from an Altana wallet on mainnet", `store wallet ${addrA(FACTS.teamStore.wallet)} <span class="imp-tag">team</span>`)}
+      ${line("The agent acts from an Altana wallet on mainnet", `store wallet ${addrA(FACTS.teamStore.wallet)} <span class="imp-tag">test</span>`)}
       ${line("Session key with a spend cap, contract allowlist and expiry", `USD₮/day cap · call allowlist · 7, 30 or 90 days (<a href="#corridor">details</a>)`)}
       ${line("A revoke transaction stops the agent", `owner page → “Revoke the agent now”`)}
     </ul></article>

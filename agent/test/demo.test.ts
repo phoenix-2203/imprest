@@ -12,7 +12,7 @@ test("the fiddle demo refuses for the real reasons and never leaks a transaction
   assert.equal(dup[1].status, "retired");
   assert.match(dup[3].reply, /already been used/);
   const stranger = await fiddle("stranger");
-  assert.match(stranger[0].reply, /not on this team's list/);
+  assert.match(stranger[0].reply, /not on this group's list/);
   const fair = await fiddle("fair");
   assert.equal(fair[1].status, "retired");
   assert.match(fair[1].reply, /Retired\. Thank you/);

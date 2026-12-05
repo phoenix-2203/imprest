@@ -27,7 +27,7 @@ export type ApiDeps = {
   rotateKey?(wallet: Address): { address: Address; publicKey: string };
   /** v2: reads teamFactory.teamOf(wallet) on chain. */
   teamOf?(wallet: Address): Promise<Address>;
-  /** Swap-back for the owner: a payout currency's balance in the team wallet, and a Textile quote selling it for USD₮. */
+  /** Swap-back for the owner: a payout currency's balance in the group wallet, and a Textile quote selling it for USD₮. */
   balanceOf?(token: Address, wallet: Address): Promise<bigint>;
   quoteSell?(taker: Address, token: Address, sellUnits: bigint): Promise<FirmQuote>;
   reportSwap?(q: FirmQuote, tx: `0x${string}`): Promise<void>;
@@ -160,19 +160,19 @@ export function makeApi(d: ApiDeps): Hono {
     const b = owner(c);
     if (!b) return c.json({ error: "unknown owner" }, 401);
     const body = await c.req.json<{ approvalOver?: number; upgrade?: boolean; agentId?: string; name?: string; aiChat?: boolean }>();
-    // The AI helper in Telegram, per team (members' messages go to Groq only when it's on).
+    // The AI helper in Telegram, per group (members' messages go to Groq only when it's on).
     if (typeof body.aiChat === "boolean") db.prepare("UPDATE businesses SET ai_chat = ? WHERE id = ?").run(body.aiChat ? 1 : 0, b.id);
     // The team's name (what members, the bot and the proof page show). Nothing on chain depends on it.
     if (typeof body.name === "string") {
       const name = body.name.replace(/\s+/g, " ").trim().slice(0, 80);
-      if (!name) return c.json({ error: "The team name can't be empty." }, 400);
+      if (!name) return c.json({ error: "The group name can't be empty." }, 400);
       db.prepare("UPDATE businesses SET name = ? WHERE id = ?").run(name, b.id);
     }
     // The wallet's ERC-8004 agent number, once the owner registered it from the owner page.
     if (typeof body.agentId === "string" && /^\d{1,30}$/.test(body.agentId)) db.prepare("UPDATE businesses SET agent_id = ? WHERE id = ?").run(body.agentId, b.id);
-    // Move a v1 (naira petty cash) store to v2 team rules before the agent is switched on, so its
-    // wallet and CELO are kept. Its v1 contract is left alone; members are added again on the team contract.
-    // Also moves a v2 team to a newer team contract (same wallet; the old contract is simply left unused).
+    // Move a v1 (naira petty cash) store to v2 group rules before the agent is switched on, so its
+    // wallet and CELO are kept. Its v1 contract is left alone; members are added again in the group contract.
+    // Also moves a v2 team to a newer group contract (same wallet; the old contract is simply left unused).
     if (body.upgrade) {
       if (b.session_json) return c.json({ error: "Revoke the agent first, then switch rules." }, 409);
       const open = db.prepare("SELECT COUNT(*) AS n FROM requests WHERE business_id = ? AND status IN ('paid','pending_approval','review')").get(b.id) as { n: number };
@@ -197,7 +197,7 @@ export function makeApi(d: ApiDeps): Hono {
         id: b.id, name: b.name, wallet: b.wallet, policy: b.policy, approvalOver: b.approval_over, version: b.version ?? 1, live: !!b.session_json,
         keyExpiry: b.session_json ? Number(JSON.parse(b.session_json).expiry) || null : null, agentId: b.agent_id ?? null, ownerLink: tg(`o_${b.owner_token}`),
         // Payout currencies the agent's key can swap back to USD₮ itself (keys granted before returns existed: none).
-        // The AI helper: available when the server has a Groq key; the owner can switch it off for the team.
+        // The AI helper: available when the server has a Groq key; the owner can switch it off for the group.
         ai: { available: !!process.env.GROQ_API_KEY && (process.env.AI_CHAT ?? "on") !== "off", on: (b as any).ai_chat !== 0 },
         agentSwapsBack: Object.keys(CURRENCIES).filter((k) => k !== "USDT" && keyCanSell(b.session_json, currency(k).address)),
       },
@@ -229,7 +229,7 @@ export function makeApi(d: ApiDeps): Hono {
     if (!code || code === "USDT" || !CURRENCIES[code]) return c.json({ error: "Pick a payout currency." }, 400);
     const cur = currency(code);
     const bal = await d.balanceOf(cur.address, b.wallet as Address);
-    if (bal === 0n) return c.json({ error: `There's no ${cur.name} in the team wallet.` }, 409);
+    if (bal === 0n) return c.json({ error: `There's no ${cur.name} in the group wallet.` }, 409);
     try {
       const q = await d.quoteSell(b.wallet as Address, cur.address, bal);
       ownerQuotes.set(q.rfqId, { q, businessId: b.id, at: Date.now() });
@@ -305,7 +305,7 @@ export function makeApi(d: ApiDeps): Hono {
       history: db
         .prepare("SELECT id, amount, currency, usd_cost, purpose, category, status, receipt_amount, receipt_claimed, settle, settle_amount, pays_back, paid_back_by, rejections, pay_tx, retire_tx, created_at, paid_at, retired_at, bill_json IS NOT NULL AS bill FROM requests WHERE staff_id = ? ORDER BY created_at DESC LIMIT 20")
         .all(s.id),
-      // A receipt the owner is checking, and over-spends the team still owes them.
+      // A receipt the owner is checking, and over-spends the group still owes them.
       inReview: db.prepare("SELECT id, amount, currency, purpose, receipt_amount FROM requests WHERE staff_id = ? AND status = 'review'").all(s.id),
       owedToThem: owedToMember(db, s.id),
     });
@@ -441,7 +441,7 @@ export function makeApi(d: ApiDeps): Hono {
       since: b.created_at,
     }));
     // Owner decisions that have no transaction of their own (a rejected receipt, change forgiven later): listed too,
-    // so nothing about how an advance was settled is hidden. No member names; the team and the amounts.
+    // so nothing about how an advance was settled is hidden. No member names; the group and the amounts.
     const fmtM = (code: string | null, n: number | null) => money(code ?? "cNGN", n ?? 0);
     const decisions = [
       ...(db.prepare(`SELECT d.created_at, d.decision, d.spent, r.amount, r.currency, r.purpose, b.name AS business, b.wallet FROM receipt_decisions d JOIN requests r ON r.id = d.request_id JOIN businesses b ON b.id = d.business_id WHERE d.decision = 'rejected' ORDER BY d.created_at DESC LIMIT 200`).all() as any[]).map((x) => ({
@@ -486,7 +486,7 @@ export function makeApi(d: ApiDeps): Hono {
     return c.html(statementHtml(records(db, v), v, c.req.param("key")));
   });
 
-  // Every payout so far as a spreadsheet: the whole team for the owner, their own for a member.
+  // Every payout so far as a spreadsheet: the whole group for the owner, their own for a member.
   app.get("/records/:file", (c) => {
     const file = c.req.param("file");
     if (!file.endsWith(".csv")) return c.text("Not found", 404);
@@ -495,7 +495,7 @@ export function makeApi(d: ApiDeps): Hono {
     if (!v) return c.text("Not found", 404);
     const day = new Date().toISOString().slice(0, 10);
     c.header("Content-Type", "text/csv; charset=utf-8");
-    c.header("Content-Disposition", `attachment; filename="imprest-${v.owner ? "team" : "my"}-payouts-${day}.csv"`);
+    c.header("Content-Disposition", `attachment; filename="imprest-${v.owner ? "group" : "my"}-payouts-${day}.csv"`);
     return c.body(recordsCsv(records(db, v), config.publicUrl, key));
   });
 

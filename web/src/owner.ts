@@ -13,7 +13,7 @@ const store = {
   set wallet(v: string) { localStorage.setItem("imprest.wallet", v); },
 };
 let cfg: { factory: Address; teamFactory: Address; bot: string; bills?: boolean };
-/** Everything a team member can be paid in: the team contract pays these out of the wallet. */
+/** Everything a group member can be paid in: the group contract pays these out of the wallet. */
 const TEAM_TOKENS: Address[] = [
   TOKENS.USDT,
   TOKENS.cNGN,
@@ -37,7 +37,7 @@ let admin: { wallet: { address: Address }; signer: Signer } | null = null;
 
 /** Same scope as agent/src/permissions.ts: convert USD₮ and pay through the policy. Nothing else. */
 function agentPermissions(policy: Address, usdtPerDay: number, team = false, perUsd: Record<string, number | null> = {}) {
-  // v2 (same as agent/src/permissions.ts teamPermissions): the float swaps on Textile, and the team
+  // v2 (same as agent/src/permissions.ts teamPermissions): the float swaps on Textile, and the group
   // contract measures the cost between mark and advance. Money a member sends back is sold for USD₮:
   // each payout currency may be approved (the wallet revokes approvals after each batch), capped per day
   // at the USD₮ cap converted at today's rate.
@@ -125,7 +125,7 @@ const inWalletBrowser =
   (/iPhone|iPad|Android/i.test(ua) && !!(window as any).ethereum);
 const isIOS = /iPhone|iPad/i.test(ua);
 const openElsewhereNote = () => `<div class="imp-note imp-note--warn" id=walletBrowser style="margin-bottom:1rem">
-  <strong>Open this page in ${isIOS ? "Safari" : "Chrome"}.</strong> Wallet apps' built-in browsers can't create or use passkeys, and your team wallet is held by a passkey.
+  <strong>Open this page in ${isIOS ? "Safari" : "Chrome"}.</strong> Wallet apps' built-in browsers can't create or use passkeys, and your group wallet is held by a passkey.
   Copy the link, then paste it into ${isIOS ? "Safari" : "Chrome"}. (Members can use any browser, wallet apps included.)
   <p style="margin:.5rem 0 0"><button class=ghost id=copyLink>Copy link</button></p></div>`;
 const wireOpenElsewhere = () => {
@@ -199,16 +199,16 @@ function busy<T>(btn: HTMLButtonElement, out: HTMLElement, fn: () => Promise<T>)
 
 function setupView() {
   app.innerHTML = `
-  <h1>Start a team float</h1>
+  <h1>Start a group float</h1>
   ${inWalletBrowser ? openElsewhereNote() : ""}
   <p class=lead>One USD₮ float. Members ask from their phone and get paid in their own stablecoin, only inside the limits you set here, and only after proving their last spend.</p>
   <div class=card>
     <ol class=steps>
-      <li class=now>Create your team wallet. A passkey (Face ID or fingerprint) holds it; nobody else, including us, can move your money.</li>
+      <li class=now>Create your group wallet. A passkey (Face ID or fingerprint) holds it; nobody else, including us, can move your money.</li>
       <li>Add USD₮ on Celo to the wallet.</li>
       <li>Set your limits and switch the agent on.</li>
     </ol>
-    <label>Team name</label><input id=name placeholder="e.g. Nightshift Labs" maxlength=80>
+    <label>Group name</label><input id=name placeholder="e.g. Nightshift Labs" maxlength=80>
     <p><button id=go>Create wallet with passkey</button></p><div id=out class=msg></div>
     <p class=muted style="font-size:.85rem">Already set up on this device? <a href=# id=back>Unlock with your passkey</a></p>
   </div>`;
@@ -216,7 +216,7 @@ function setupView() {
   const go = $<HTMLButtonElement>("#go");
   go.onclick = busy(go, $("#out"), async () => {
     const name = $<HTMLInputElement>("#name").value.trim();
-    if (!name) throw new Error("Enter your team name");
+    if (!name) throw new Error("Enter your group name");
     const w = await client.createPasskeyWallet({ name: `Imprest · ${name}` });
     admin = { wallet: { address: w.address }, signer: w.signer };
     if (w.signer.credential.kind === "webauthn") saveCred(w.address, w.signer.credential as Cred);
@@ -269,7 +269,7 @@ function wireFunding(wallet: string, usdt: bigint, celo: number) {
     if (!box.hidden) return void ((box.hidden = true), (show.textContent = "Show QR code"));
     const QRCode = (await import("qrcode")).default;
     const qr = await QRCode.toDataURL(wallet, { margin: 1, width: 440 });
-    box.innerHTML = `<img src="${qr}" width=220 height=220 alt="QR code of the team wallet address ${esc(wallet)}"><p class=muted style="font-size:.85rem;margin:.4rem 0 0">Scan from any Celo wallet or exchange withdrawal screen. Pick the <b>Celo</b> network.</p>`;
+    box.innerHTML = `<img src="${qr}" width=220 height=220 alt="QR code of the group wallet address ${esc(wallet)}"><p class=muted style="font-size:.85rem;margin:.4rem 0 0">Scan from any Celo wallet or exchange withdrawal screen. Pick the <b>Celo</b> network.</p>`;
     box.hidden = false;
     show.textContent = "Hide QR code";
   };
@@ -296,17 +296,17 @@ async function fundAndActivateView(me: any) {
       : pub.readContract({ address: cfg.factory, abi: factoryAbi, functionName: "policyOf", args: [me.business.wallet] });
   const policy = me.business.policy ?? (await lookup());
   const cur = v2 ? "$" : "₦";
-  // A team still on an older team contract (from before swaps moved into the wallet) moves to the current one.
+  // A team still on an older group contract (from before swaps moved into the wallet) moves to the current one.
   const latest = v2 && cfg.teamFactory ? await pub.readContract({ address: cfg.teamFactory, abi: teamFactoryAbi, functionName: "teamOf", args: [me.business.wallet] }) : null;
   const hasPolicy = !/^0x0+$/.test(policy);
   const outdated = v2 && hasPolicy && latest != null && getAddress(latest) !== getAddress(policy as Address);
   app.innerHTML = `
   <h1>${esc(me.business.name)}</h1>
-  ${outdated ? `<div class="imp-note imp-note--warn" style="margin-bottom:1rem">There's a newer team contract: payouts in other currencies need it. Your wallet, CELO and USD₮ stay as they are; you'll add your members again. <button class=ghost id=upgrade>Move to the new team contract</button></div>` : ""}
-  ${v2 ? "" : `<div class="imp-note imp-note--warn" style="margin-bottom:1rem">This store was set up on the old naira rules. Switch it to team rules: limits in dollars, each member paid in their own currency. Your wallet and its CELO stay as they are. <button class=ghost id=upgrade>Switch to team rules</button></div>`}
+  ${outdated ? `<div class="imp-note imp-note--warn" style="margin-bottom:1rem">There's a newer group contract: payouts in other currencies need it. Your wallet, CELO and USD₮ stay as they are; you'll add your members again. <button class=ghost id=upgrade>Move to the new group contract</button></div>` : ""}
+  ${v2 ? "" : `<div class="imp-note imp-note--warn" style="margin-bottom:1rem">This store was set up on the old naira rules. Switch it to group rules: limits in dollars, each member paid in their own currency. Your wallet and its CELO stay as they are. <button class=ghost id=upgrade>Switch to group rules</button></div>`}
   <div class=card>
     <ol class=steps>
-      <li class=done>Team wallet created. Send CELO <b>on the Celo network</b> to this address:
+      <li class=done>Group wallet created. Send CELO <b>on the Celo network</b> to this address:
         <div class=fundbox>
           <code class="mono fundaddr" id=fundAddr>${esc(me.business.wallet)}</code>
           <p class=fundbtns><button type=button id=copyAddr>Copy address</button> <button type=button class=ghost id=showQr>Show QR code</button></p>
@@ -317,17 +317,17 @@ async function fundAndActivateView(me: any) {
         <details class=why><summary>What it covers</summary>Two Altana key registrations, yours and the agent's, at $0.50 each, plus network fees: about 22 CELO. The rest stays in your wallet.</details>
         Balance: <b>${celo.toFixed(2)} CELO</b> <a href=# id=refresh>refresh</a></li>
       <li class="${celo >= 25 ? "now" : ""}">Set your limits and switch the agent on.</li>
-      <li>Add the team's USD₮ float, any time after. Members are paid from it. ${usdt > 0n ? `Balance now: <b>${fromUnits(usdt).toFixed(2)} USD₮</b>` : "You'll find the address and QR code on your team page."}</li>
+      <li>Add the group's USD₮ float, any time after. Members are paid from it. ${usdt > 0n ? `Balance now: <b>${fromUnits(usdt).toFixed(2)} USD₮</b>` : "You'll find the address and QR code on your group page."}</li>
     </ol>
     <div class=row>
-      <div><label>Most the whole team can draw in a day (${cur})</label><input id=floatCap type=number value=${v2 ? 200 : 100000} min=1></div>
+      <div><label>Most the whole group can draw in a day (${cur})</label><input id=floatCap type=number value=${v2 ? 200 : 100000} min=1></div>
       <div><label>${v2 ? "Most USD₮ the agent may move in a day" : "Most USD₮ the agent may convert in a day"}</label><input id=usdtCap type=number value=100 min=1>${v2 ? `<span class=muted style="font-size:.8rem;display:block;margin-top:.25rem">Also caps, at today's rate, how much returned money in each currency it can swap back to USD₮.</span>` : ""}</div>
       <div><label>Ask me before paying more than (${cur})</label><input id=approve type=number value=${me.business.approvalOver}></div>
       <div><label>Agent key lasts</label><select id=keyDays><option value=7>7 days</option><option value=30 selected>30 days</option><option value=90>90 days</option></select></div>
     </div>
     <p><button id=go ${celo >= 25 || hasPolicy ? "" : "disabled"}>${hasPolicy ? "Switch the agent on" : "Create limits and switch the agent on"}</button></p>
     <div id=out class=msg></div>
-    <p class=muted style="font-size:.85rem">${v2 ? "This creates your team's spending rules on Celo, lets them pay members from your USD₮ float (swapped by Textile into each member's own currency), and gives the agent a key (for as long as you choose above) that can only pay and close advances through those rules." : "This creates your petty cash rules on Celo, lets them pay out cNGN from your wallet, and gives the agent a key (for as long as you choose above) that can only convert USD₮ (up to your daily cap) and pay staff through those rules."} You can switch it off any time.</p>
+    <p class=muted style="font-size:.85rem">${v2 ? "This creates your group's spending rules on Celo, lets them pay members from your USD₮ float (swapped by Textile into each member's own currency), and gives the agent a key (for as long as you choose above) that can only pay and close advances through those rules." : "This creates your petty cash rules on Celo, lets them pay out cNGN from your wallet, and gives the agent a key (for as long as you choose above) that can only convert USD₮ (up to your daily cap) and pay staff through those rules."} You can switch it off any time.</p>
   </div>`;
   $("#refresh").onclick = (e) => (e.preventDefault(), render());
   wireFunding(me.business.wallet, usdt, celo);
@@ -409,7 +409,7 @@ async function fundAndActivateView(me: any) {
 
 // ------------------------------------------------------------------ dashboard
 
-/** The owner renames the team (members, the bot and the proof page show the new name). */
+/** The owner renames the group (members, the bot and the proof page show the new name). */
 function wireRename(me: any) {
   const form = $<HTMLFormElement>("#renameForm");
   const open = (on: boolean) => {
@@ -423,7 +423,7 @@ function wireRename(me: any) {
     e.preventDefault();
     const name = $<HTMLInputElement>("#newName").value.trim();
     const out = $("#renameOut");
-    if (!name) return void ((out.className = "msg bad"), (out.textContent = "The team name can't be empty."));
+    if (!name) return void ((out.className = "msg bad"), (out.textContent = "The group name can't be empty."));
     try {
       await api("/api/me", { method: "PATCH", token: store.token, body: JSON.stringify({ name }) });
       await render();
@@ -436,7 +436,7 @@ function wireRename(me: any) {
 }
 
 /**
- * Payout currencies sitting in the team wallet are money members sent back. The agent swaps them to USD₮
+ * Payout currencies sitting in the group wallet are money members sent back. The agent swaps them to USD₮
  * when its key allows (keys granted since returns were added); older keys can't, so the owner swaps them
  * here with the passkey: one tap, Textile's price for the whole balance.
  */
@@ -524,7 +524,7 @@ function wireSettling() {
         what.querySelectorAll<HTMLInputElement>("input[type=radio]").forEach((x) => (x.onchange = () => ((remainder = x.value as any), show())));
         btn.textContent = `Accept ${m(n)} · ${remainder === "owe" ? `they owe ${m(rest)}` : `forgive ${m(rest)}`}`;
       } else if (n > adv + 0.005) {
-        what.textContent = `More than the advance: the team will owe them ${m(n - adv)}.`;
+        what.textContent = `More than the advance: the group will owe them ${m(n - adv)}.`;
         btn.textContent = `Accept ${m(n)} · we owe them ${m(n - adv)}`;
       } else {
         what.textContent = "Closes the advance exactly.";
@@ -560,7 +560,7 @@ async function dashboardView(me: any) {
   );
   // Limits and the float are in dollars on v2; each advance is in the member's own currency.
   const cash = v2 ? usd : naira;
-  // Each request in its own currency (rows from before a switch to team rules are naira).
+  // Each request in its own currency (rows from before a switch to group rules are naira).
   const amt = (r: any, n: number) => money(r.currency ?? "cNGN", n);
   const dollars = (r: any) => (v2 && r.currency && r.currency !== "USDT" && r.usd_cost != null ? ` <span class=muted>≈ ${usd(r.usd_cost)}</span>` : "");
   const cost = (r: any) => (v2 ? (r.currency ? (r.usd_cost ?? 0) : 0) : r.amount);
@@ -576,15 +576,15 @@ async function dashboardView(me: any) {
   const paidToday = me.requests.filter((r: any) => (r.paid_at ?? 0) >= since).reduce((n: number, r: any) => n + cost(r), 0);
   const daysLeft = me.business.keyExpiry ? Math.floor((me.business.keyExpiry - Date.now() / 1000) / 86400) : null;
   const needs = me.requests.filter((r: any) => r.status === "pending_approval" || r.status === "review");
-  // Over-spends the owner accepted: the team owes the member, paid back with one tap.
+  // Over-spends the owner accepted: the group owes the member, paid back with one tap.
   const owedToThem = me.staff.flatMap((s: any) => (s.owedToThem ?? []).map((o: any) => ({ ...o, name: s.name })));
   const pct = floatCap > 0 ? Math.min(100, Math.round((paidToday / floatCap) * 100)) : 0;
   app.innerHTML = `
-  <div class="imp-ow-head"><div><p class="imp-eyebrow" style="margin:0">Owner · <button type=button class=linkbtn id=rename aria-label="Rename the team">Rename</button></p><h1 id=teamName>${esc(me.business.name)}</h1>
-    <form id=renameForm hidden class=renameform><input id=newName maxlength=80 value="${esc(me.business.name)}" aria-label="Team name"> <button>Save</button> <button type=button class=ghost id=renameCancel>Cancel</button><div id=renameOut class=msg></div></form></div>
+  <div class="imp-ow-head"><div><p class="imp-eyebrow" style="margin:0">Owner · <button type=button class=linkbtn id=rename aria-label="Rename the group">Rename</button></p><h1 id=teamName>${esc(me.business.name)}</h1>
+    <form id=renameForm hidden class=renameform><input id=newName maxlength=80 value="${esc(me.business.name)}" aria-label="Group name"> <button>Save</button> <button type=button class=ghost id=renameCancel>Cancel</button><div id=renameOut class=msg></div></form></div>
     <span class="imp-stamp imp-stamp--${me.business.live ? "on" : "off"}">${me.business.live ? `Agent on${daysLeft != null ? ` · ${Math.max(0, daysLeft)} days left` : ""}` : "Agent off"}</span></div>
-  ${v2 && latestTeam != null && getAddress(latestTeam) !== getAddress(me.business.policy) ? `<p class="imp-note imp-note--warn">There's a newer team contract: payouts in other currencies need it. Press <b>Revoke the agent now</b> below, then <b>Move to the new team contract</b>. Your wallet and USD₮ stay as they are.</p>` : ""}
-  ${usdt === 0n ? `<p class="imp-note imp-note--warn"><b>Add your team's USD₮ float to start paying members.</b> Send USD₮ on the Celo network to the team wallet: <a href="#teamWallet">address and QR code</a>. Members' requests wait until it arrives.</p>` : ""}
+  ${v2 && latestTeam != null && getAddress(latestTeam) !== getAddress(me.business.policy) ? `<p class="imp-note imp-note--warn">There's a newer group contract: payouts in other currencies need it. Press <b>Revoke the agent now</b> below, then <b>Move to the new group contract</b>. Your wallet and USD₮ stay as they are.</p>` : ""}
+  ${usdt === 0n ? `<p class="imp-note imp-note--warn"><b>Add your group's USD₮ float to start paying members.</b> Send USD₮ on the Celo network to the group wallet: <a href="#teamWallet">address and QR code</a>. Members' requests wait until it arrives.</p>` : ""}
   ${daysLeft != null && daysLeft <= 3 ? `<p class="imp-note imp-note--warn">The agent's key ${daysLeft <= 0 ? "has expired" : `expires in ${daysLeft} day${daysLeft === 1 ? "" : "s"}`}. Revoke it and switch the agent on again to keep payouts running.</p>` : ""}
   <div class="imp-ow-top">
     <div class="imp-floatcard imp-ow-float">
@@ -592,12 +592,12 @@ async function dashboardView(me: any) {
       <p class="imp-money imp-ow-float__sum">${fromUnits(usdt).toFixed(2)} USD₮</p>
       <small>${v2 ? "Paid out in each member's currency · " : `${naira(fromUnits(cngn))} cNGN ready to pay · `}${(Number(celoBal) / 1e18).toFixed(2)} CELO for fees</small>
       <div class="imp-ow-meter"><div style="width:${pct}%"></div></div>
-      <small>${cash(paidToday)} of ${cash(floatCap)} team cap paid out today</small>
+      <small>${cash(paidToday)} of ${cash(floatCap)} group cap paid out today</small>
     </div>
     <div class="imp-ow-kpis">
       <div><small>Open advances</small><b>${open.length}</b><span>${cash(open.reduce((s: number, r: any) => s + cost(r), 0))} waiting for receipts</span></div>
       <div><small>Needs you</small><b>${needs.length}</b><span>${needs.length ? "approvals and receipts below" : "nothing waiting"}</span></div>
-      <div><small>${v2 ? "Members" : "Staff"}</small><b>${me.staff.filter((s: any) => s.active).length}</b><span>${v2 ? "on the team" : "on the petty cash list"}</span></div>
+      <div><small>${v2 ? "Members" : "Staff"}</small><b>${me.staff.filter((s: any) => s.active).length}</b><span>${v2 ? "in the group" : "on the petty cash list"}</span></div>
     </div>
   </div>
   <div class="card imp-ow-needs">
@@ -626,14 +626,14 @@ async function dashboardView(me: any) {
     }
     ${owedToThem
       .map(
-        (o: any) => `<div class="imp-ow-need"><div><b>The team owes ${esc(o.name)} ${esc(money(o.currency, o.amount))}</b> <span class=muted>over-spend on ${esc(o.purpose)}, accepted by you</span></div>
+        (o: any) => `<div class="imp-ow-need"><div><b>The group owes ${esc(o.name)} ${esc(money(o.currency, o.amount))}</b> <span class=muted>over-spend on ${esc(o.purpose)}, accepted by you</span></div>
           <div class="imp-ow-need__btns"><button data-payback="${o.requestId}">Pay it back now</button></div></div>`,
       )
       .join("")}
     <div id=needOut class=msg aria-live=polite></div>
   </div>
   <div class=card id=teamWallet>
-    <h2>${v2 ? "Team wallet" : "Store wallet"}</h2>
+    <h2>${v2 ? "Group wallet" : "Store wallet"}</h2>
     <p class=muted>Your float lives here. Top it up with USD₮ <b>on the Celo network</b>, from an exchange or any Celo wallet. Tokens sent on another network (Ethereum, Tron, BNB…) won't arrive. Only your passkey can move it.</p>
     <div class=fundbox>
       <code class="mono fundaddr" id=fundAddr>${esc(me.business.wallet)}</code>
@@ -644,7 +644,7 @@ async function dashboardView(me: any) {
   </div>
   ${me.business.ai?.available ? `<div class=card><h2>AI helper</h2>
     <p class=muted>Members can write to the Telegram bot in their own words ("I need 20 dollars for hosting", "it came to 5.40"). The AI only works out what they mean; every request still needs their Yes, your limits and your rules, and receipt photos still come to you. Their messages and receipt photos are read by Groq to do this.</p>
-    <label class=aiToggle><input type=checkbox id=aiChat ${me.business.ai.on ? "checked" : ""}> Use the AI helper for this team</label><div id=aiOut class=msg></div></div>` : ""}
+    <label class=aiToggle><input type=checkbox id=aiChat ${me.business.ai.on ? "checked" : ""}> Use the AI helper for this group</label><div id=aiOut class=msg></div></div>` : ""}
   ${v2 ? `<div class=card id=returnsCard hidden><h2>Returned money</h2><div id=returnsBody></div><div id=returnsOut class=msg aria-live=polite></div></div>` : ""}
   <div class=card>
     <h2>Get approvals on Telegram</h2>
@@ -695,14 +695,14 @@ async function dashboardView(me: any) {
     <h2>Settings</h2>
     <div class=row>
       <div><label>Ask me before paying more than (${v2 ? "$" : "₦"})</label><input id=setApprove type=number min=0 value="${me.business.approvalOver}"></div>
-      <div><label>Most the whole team can draw in a day (${v2 ? "$" : "₦"})</label><input id=setCap type=number min=0 value="${floatCap}"></div>
+      <div><label>Most the whole group can draw in a day (${v2 ? "$" : "₦"})</label><input id=setCap type=number min=0 value="${floatCap}"></div>
     </div>
     <p><button id=saveSettings>Save settings</button></p><div id=setOut class=msg></div>
-    <p class=muted style="font-size:.82rem">The daily team cap is enforced by your rules contract on Celo (passkey needed to change it). The approval amount is checked by the agent before paying.</p>
+    <p class=muted style="font-size:.82rem">The daily group cap is enforced by your rules contract on Celo (passkey needed to change it). The approval amount is checked by the agent before paying.</p>
   </div>
   <div class=card>
     <h2>Agent identity</h2>
-    <p class=muted>Your ${v2 ? "team" : "store"} wallet is listed as an agent on Celo's ERC-8004 registry, so anyone can look it up before dealing with it.</p>
+    <p class=muted>Your ${v2 ? "group" : "store"} wallet is listed as an agent on Celo's ERC-8004 registry, so anyone can look it up before dealing with it.</p>
     <p>${agentLink}</p>
     ${!me.business.agentId && ids === 0n ? `<p><button id=reg8004>Register on ERC-8004</button> <span class=muted style="font-size:.85rem">One passkey tap, a few cents in USD₮.</span></p><div id=regOut class=msg></div>` : ""}
   </div>
@@ -713,7 +713,7 @@ async function dashboardView(me: any) {
   </div>` : ""}
   <div class=card>
     <h2>Move money out</h2>
-    <p class=muted>Send from the team wallet to any Celo address, e.g. your own wallet. Needs your passkey.</p>
+    <p class=muted>Send from the group wallet to any Celo address, e.g. your own wallet. Needs your passkey.</p>
     <p style="font-size:.95rem">In the wallet: <b>${fromUnits(usdt).toFixed(4)} USD₮</b> · <b>${naira(fromUnits(cngn))} cNGN</b> · <b>${(Number(celoBal) / 1e18).toFixed(4)} CELO</b></p>
     <div class=row>
       <div><label>Token</label><select id=wToken><option value=USDT>USD₮</option><option value=cNGN>cNGN</option><option value=CELO>CELO</option></select></div>
@@ -809,7 +809,7 @@ async function dashboardView(me: any) {
         signer: a.signer,
         identity: {
           name: `Imprest · ${me.business.name}`,
-          description: "Team spending agent: pays each member in their own stablecoin from a USD₮ float, inside limits set on chain, and closes every advance against proof of the spend.",
+          description: "Group spending agent: pays each member in their own stablecoin from a USD₮ float, inside limits set on chain, and closes every advance against proof of the spend.",
           endpoint: location.origin,
         },
         feeToken: TOKENS.USDT,

@@ -40,7 +40,7 @@ test("a receipt shows the amount, the dollar cost, the rate, the proof and the c
   const v = viewerFor(db, "ana")!;
   const html = slipHtml(records(db, v, 1)[0], v, "ana");
   assert.match(html, /R\$120/);
-  assert.match(html, /Cost the team \$21.80/);
+  assert.match(html, /Cost the group \$21.80/);
   assert.match(html, /rate: \$1 = R\$5.5/);
   assert.match(html, /Money to give back<\/th><td>R\$8/);
   assert.doesNotMatch(html, /contract|retire|float|USD₮/i); // plain words only

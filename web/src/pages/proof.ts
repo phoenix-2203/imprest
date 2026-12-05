@@ -8,10 +8,10 @@ chrome("/proof.html");
 const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector(s) as T;
 
 const KIND: Record<string, { label: string; proves: string }> = {
-  convert: { label: "Conversion", proves: "USD₮ from the float swapped for a local stablecoin on Textile FX at a firm quote, in one transaction. On team floats the swap happens inside the payout itself." },
-  disburse: { label: "Payout", proves: "A registered member paid in their own stablecoin through the team's rules contract, inside their per-request, daily and team caps." },
+  convert: { label: "Conversion", proves: "USD₮ from the float swapped for a local stablecoin on Textile FX at a firm quote, in one transaction. On group floats the swap happens inside the payout itself." },
+  disburse: { label: "Payout", proves: "A registered member paid in their own stablecoin through the group's rules contract, inside their per-request, daily and group caps." },
   retire: { label: "Retirement", proves: "An advance closed against a receipt: the receipt's hash and the amount it supports are written on Celo." },
-  revoke: { label: "Revoke", proves: "The owner switched the agent off: its session key was removed from the team wallet in one transaction, so it can't pay anything." },
+  revoke: { label: "Revoke", proves: "The owner switched the agent off: its session key was removed from the group wallet in one transaction, so it can't pay anything." },
   bill: { label: "Bill", proves: "A bill, such as airtime or prepaid electricity, paid straight to the biller over x402 from the float. The biller's confirmation is the receipt." },
 };
 
@@ -46,7 +46,7 @@ const amountOf = (t: ProofTx) => {
 };
 const what = (t: ProofTx) => {
   if (t.kind === "disburse") return (t.detail ?? "").replace(AMOUNT_RE, "").trim();
-  if (t.kind === "retire" && /returned in full/.test(t.detail ?? "")) return "advance not needed: returned in full to the team";
+  if (t.kind === "retire" && /returned in full/.test(t.detail ?? "")) return "advance not needed: returned in full to the group";
   if (t.kind === "retire" && /accepted by the owner/.test(t.detail ?? "")) return `receipt checked by the owner: ${t.detail}`;
   if (t.kind === "retire") return `proof for ${(t.detail ?? "").replace(AMOUNT_RE, "").replace(/^\s*of\s*/, "an advance of ")}`;
   if (t.kind === "convert") return "float top-up for a payout";
@@ -78,8 +78,8 @@ function render(p: Proof) {
         .map(
           (t) => `<tr>
           <td data-l="When">${new Date(t.created_at * 1000).toLocaleString("en-NG", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })}</td>
-          <td data-l="Type"><b>${KIND[t.kind]?.label ?? esc(t.kind)}</b>${t.team ? ' <span class="imp-tag">team</span>' : ' <span class="imp-tag imp-tag--ok">real user</span>'}</td>
-          <td data-l="Team">${esc(t.business ?? "")}</td>
+          <td data-l="Type"><b>${KIND[t.kind]?.label ?? esc(t.kind)}</b>${t.team ? ' <span class="imp-tag">test</span>' : ' <span class="imp-tag imp-tag--ok">real user</span>'}</td>
+          <td data-l="Group">${esc(t.business ?? "")}</td>
           <td data-l="What">${esc(what(t))}${t.counterparty ? `<br><span class="imp-small imp-muted">to ${addrA(t.counterparty)}</span>` : ""}</td>
           <td class="imp-r" data-l="Amount">${esc(amountOf(t))}</td>
           <td data-l="x402">${t.verified === 1 ? '<span class="imp-tag imp-tag--ok" title="Confirmed independently via Chainstack on buy, paid over x402">✓ x402</span>' : t.verified === 0 ? '<span class="imp-tag imp-tag--warn">not confirmed</span>' : '<span class="imp-muted">–</span>'}</td>
@@ -101,7 +101,7 @@ function render(p: Proof) {
   if (box)
     box.innerHTML = dec?.length
       ? `<ul class="imp-pf-decisions">${dec
-          .map((x) => `<li><span class="imp-small imp-muted">${new Date(x.created_at * 1000).toLocaleString("en-NG", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</span> <b>${esc(x.business)}</b>${x.team ? ' <span class="imp-tag">team</span>' : ' <span class="imp-tag imp-tag--ok">real user</span>'}: ${esc(x.what)}</li>`)
+          .map((x) => `<li><span class="imp-small imp-muted">${new Date(x.created_at * 1000).toLocaleString("en-NG", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</span> <b>${esc(x.business)}</b>${x.team ? ' <span class="imp-tag">test</span>' : ' <span class="imp-tag imp-tag--ok">real user</span>'}: ${esc(x.what)}</li>`)
           .join("")}</ul>`
       : `<p class="imp-small imp-muted">None yet. When an owner rejects a receipt or forgives change, it's listed here.</p>`;
 }
@@ -123,7 +123,7 @@ function checkTags() {
 $("#explain").innerHTML = Object.values(KIND)
   .map((k) => `<div><dt>${k.label}</dt><dd>${k.proves}</dd></div>`)
   .join("") + `<div><dt>✓ x402</dt><dd>After each payout and retirement the agent paid $0.01 (USD₮) over x402 to Chainstack on buy to confirm the transaction independently.</dd></div><div><dt>tag ✓</dt><dd>Your browser fetched the transaction from a public Celo node and found the attribution code <code>imprest</code> in its input (ERC-8021).</dd></div>`;
-$("#contracts").innerHTML = `Team factory ${addrA("0xa369d07abcbe52f7f4a0749f16ce6c68d16c43ea")} · v1 factory ${addrA("0x7e8DEA3FF18Cb2c267Fca6f0814DC2c55F1A25FC")} · Textile reactor ${addrA("0xa9AA0a64769cBed4d3B1Ceb4Df01CdE915C235b3")} · cNGN ${addrA("0xF6829D7393dAe24509eb1E52eE8e572e2E271a4f")} · USD₮ ${addrA("0x48065fbBE25f71C9282ddf5e1cD6D6A887483D5e")}`;
+$("#contracts").innerHTML = `Group factory ${addrA("0xa369d07abcbe52f7f4a0749f16ce6c68d16c43ea")} · v1 factory ${addrA("0x7e8DEA3FF18Cb2c267Fca6f0814DC2c55F1A25FC")} · Textile reactor ${addrA("0xa9AA0a64769cBed4d3B1Ceb4Df01CdE915C235b3")} · cNGN ${addrA("0xF6829D7393dAe24509eb1E52eE8e572e2E271a4f")} · USD₮ ${addrA("0x48065fbBE25f71C9282ddf5e1cD6D6A887483D5e")}`;
 
 getProof()
   .then(render)

@@ -66,7 +66,7 @@ export type Verdict =
 
 /** Same checks the contract makes, run first so staff get a clear answer instead of a revert. */
 export function check(amount: number, limits: Limits, approvalOver: number, money: (n: number) => string = (n) => `₦${fmt(n)}`): Verdict {
-  if (!limits.active) return { ok: false, reason: "You're not on this team's list. Ask the owner to add you." };
+  if (!limits.active) return { ok: false, reason: "You're not on this group's list. Ask the owner to add you." };
   if (limits.openAdvances >= limits.maxOpen)
     return { ok: false, reason: "You still have an advance to retire. Send the receipt for it first, then ask again." };
   if (amount > limits.perRequest) return { ok: false, reason: `That's over your limit of ${money(limits.perRequest)} per request.` };

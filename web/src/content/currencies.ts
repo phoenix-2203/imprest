@@ -1,5 +1,5 @@
 /** Light on purpose: the staff page imports this without the chain library. */
-/** Payout currencies a team member can pick (Textile's Celo corridors). Mirrors agent/src/currencies.ts. */
+/** Payout currencies a group member can pick (Textile's Celo corridors). Mirrors agent/src/currencies.ts. */
 export const CURRENCIES: Record<string, { name: string; prefix: string; country: string }> = {
   USDT: { name: "USD₮", prefix: "$", country: "Anywhere" },
   cNGN: { name: "cNGN", prefix: "₦", country: "Nigeria" },

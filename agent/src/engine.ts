@@ -24,10 +24,10 @@ export type Deps = {
   /** Reads a receipt photo (OCR + model). Without it, the staff member's typed amount is taken as is. */
   readReceipt?: (bytes: Uint8Array) => Promise<Reading & { text: string }>;
   /** cNGN transfers in a transaction, for retiring an advance with an onchain payment instead of a photo. */
-  /** v2: a firm Textile quote with the float (team wallet) as taker, buying exactly `buyUnits` of `token` with USD₮. */
+  /** v2: a firm Textile quote with the float (group wallet) as taker, buying exactly `buyUnits` of `token` with USD₮. */
   quoteFor?: (taker: Address, token: Address, buyUnits: bigint) => Promise<FirmQuote>;
   readTransfers?: (hash: Hex, token?: Address, decimals?: number) => Promise<{ transfers: { from: string; to: string; amount: number; logIndex?: number }[]; time: number; ok: boolean }>;
-  /** v2: swaps payout currencies sitting in the team wallet (returned money) back to USD₮. Never throws. */
+  /** v2: swaps payout currencies sitting in the group wallet (returned money) back to USD₮. Never throws. */
   sweep?: (business: Business) => Promise<void>;
   /** Independent onchain confirmation (paid x402 RPC on buy). Runs after the reply; never blocks staff. */
   confirmTx?: (hash: Hex) => Promise<boolean>;
@@ -69,7 +69,7 @@ export async function ask(d: Deps, staffId: number, text: string, category?: Cat
   if (!parsed) return { ok: false, message: 'Tell me the amount and what it\'s for, e.g. "120 design assets".' };
   const s = getStaff(d, staffId);
   const b = getBusiness(d, s.business_id);
-  if (!b.policy || !b.session_json) return { ok: false, message: "The agent isn't switched on for this team yet." };
+  if (!b.policy || !b.session_json) return { ok: false, message: "The agent isn't switched on for this group yet." };
 
   const raw = await d.readLimits(b.policy as Address, s.wallet as Address);
   const limits: Limits = {
@@ -100,7 +100,7 @@ export async function ask(d: Deps, staffId: number, text: string, category?: Cat
         message: /minimum/i.test(msg)
           ? "That's below the smallest amount the exchange will convert (about $1). Ask for a little more."
           : /insufficient_funds/.test(msg)
-            ? "The team float doesn't have enough USD₮ for that right now. Ask for less, or ask the owner to top it up."
+            ? "The group float doesn't have enough USD₮ for that right now. Ask for less, or ask the owner to top it up."
             : "I couldn't get an exchange price just now. Try again in a minute.",
       };
     }
@@ -200,7 +200,7 @@ export async function pay(d: Deps, requestId: number): Promise<Outcome> {
       ? `The float is low: this needs ${(Number(short[1]) / 1e6).toFixed(2)} USD₮ but the wallet holds ${(Number(short[2]) / 1e6).toFixed(2)}. Top up USD₮ on Celo to ${b.wallet}`
       : plainReason(raw);
     d.db.prepare("UPDATE requests SET status = 'failed', note = ? WHERE id = ?").run(note, requestId);
-    const staffMsg = short ? "The team float is low right now. I've asked the owner to top it up; try again soon." : "I couldn't send it just now. The owner has been told.";
+    const staffMsg = short ? "The group float is low right now. I've asked the owner to top it up; try again soon." : "I couldn't send it just now. The owner has been told.";
     return { ok: false, message: staffMsg, request: getRequest(d, requestId) };
   }
 }
@@ -223,7 +223,7 @@ export async function askBill(d: Deps, staffId: number, bill: Bill): Promise<Out
   if (!d.payBill) return { ok: false, message: "Bills aren't switched on for this business." };
   const s = getStaff(d, staffId);
   const b = getBusiness(d, s.business_id);
-  if (!b.policy || !b.session_json) return { ok: false, message: "The agent isn't switched on for this team yet." };
+  if (!b.policy || !b.session_json) return { ok: false, message: "The agent isn't switched on for this group yet." };
   const raw = await d.readLimits(b.policy as Address, s.wallet as Address);
   const used = billsToday(d, b.id, s.id);
   const limits: Limits = {
@@ -280,7 +280,7 @@ export async function payBill(d: Deps, requestId: number): Promise<Outcome> {
 }
 
 /**
- * v2: pays a team member in their own currency through the team contract. For anything but USD₮
+ * v2: pays a group member in their own currency through the group contract. For anything but USD₮
  * the float buys it on Textile (fresh quote, the float as taker, so Textile sees its own dollars)
  * inside one atomic batch: mark → approve → swap → reset approval → advance. The contract measures
  * the USD₮ the float really spent between mark and advance and counts it against every limit.
@@ -340,7 +340,7 @@ export async function payTeam(d: Deps, requestId: number, opts: { closeWith?: He
           ? "The exchange didn't deliver the quoted amount, so nothing was paid. Try again."
           : plainReason(raw);
     d.db.prepare("UPDATE requests SET status = 'failed', note = ? WHERE id = ?").run(note, requestId);
-    return { ok: false, message: /float is low/.test(note) ? "The team float is low right now. I've told the owner; try again soon." : "I couldn't send it just now. The owner has been told.", request: getRequest(d, requestId) };
+    return { ok: false, message: /float is low/.test(note) ? "The group float is low right now. I've told the owner; try again soon." : "I couldn't send it just now. The owner has been told.", request: getRequest(d, requestId) };
   }
 }
 
@@ -413,7 +413,7 @@ export async function decideReceipt(d: Deps, requestId: number, accept: boolean,
     d.db.prepare("UPDATE requests SET settle = 'owed_to_member', settle_amount = ?, receipt_claimed = ? WHERE id = ?").run(over, spent, r.id);
     if (out.request?.retire_tx) d.db.prepare("UPDATE txlog SET detail = ? WHERE hash = ?").run(`${reqMoney(r, spent)} receipt for a ${reqMoney(r, r.amount)} advance, accepted by the owner: ${reqMoney(r, over)} owed to the member`, out.request.retire_tx);
     record("accepted", spent, "owed_to_member", over);
-    return { ...out, message: `Accepted. The ${reqMoney(r, r.amount)} advance is closed and the team owes ${reqMoney(r, over)} back.`, request: getRequest(d, r.id) };
+    return { ...out, message: `Accepted. The ${reqMoney(r, r.amount)} advance is closed and the group owes ${reqMoney(r, over)} back.`, request: getRequest(d, r.id) };
   }
   const out = await retire(d, r.staff_id, bytes, spent, r.receipt_path ?? "", r.id);
   if (!out.ok) return out;
@@ -425,7 +425,7 @@ export async function decideReceipt(d: Deps, requestId: number, accept: boolean,
     if (out.request?.retire_tx)
       d.db.prepare("UPDATE txlog SET detail = ? WHERE hash = ?").run(`${reqMoney(r, spent)} of ${reqMoney(r, r.amount)}, accepted by the owner: ${reqMoney(r, rest)} ${forgive ? "forgiven" : "owed back by the member"}`, out.request.retire_tx);
     record("accepted", spent, forgive ? "forgiven" : "owed", rest);
-    return { ...out, message: forgive ? `Accepted at ${reqMoney(r, spent)}. The ${reqMoney(r, rest)} left over is forgiven; nothing is owed.` : `Accepted at ${reqMoney(r, spent)}. ${reqMoney(r, rest)} change is owed back to the team.`, request: getRequest(d, r.id) };
+    return { ...out, message: forgive ? `Accepted at ${reqMoney(r, spent)}. The ${reqMoney(r, rest)} left over is forgiven; nothing is owed.` : `Accepted at ${reqMoney(r, spent)}. ${reqMoney(r, rest)} change is owed back to the group.`, request: getRequest(d, r.id) };
   }
   record("accepted", spent, null, null);
   return { ...out, message: `Accepted. The ${reqMoney(r, r.amount)} advance is closed.`, request: getRequest(d, r.id) };
@@ -442,14 +442,14 @@ export function forgiveChange(d: Deps, staffId: number, code?: string): { curren
 }
 
 /**
- * Pays a member back what an over-spent receipt left the team owing them: a payout through the team contract,
+ * Pays a member back what an over-spent receipt left the group owing them: a payout through the group contract,
  * inside their limits, closed in the same batch against the same receipt (so it never sits as an open advance).
  */
 export async function payBack(d: Deps, requestId: number): Promise<Outcome> {
   const orig = getRequest(d, requestId);
   if (!orig || orig.settle !== "owed_to_member" || orig.paid_back_by || !(orig.settle_amount! > 0)) return { ok: false, message: "Nothing is owed to the member on that one." };
   const b = getBusiness(d, orig.business_id);
-  if (b.version !== 2 || !b.policy || !b.session_json) return { ok: false, message: "Paying members back needs a team with the agent switched on." };
+  if (b.version !== 2 || !b.policy || !b.session_json) return { ok: false, message: "Paying members back needs a group with the agent switched on." };
   const s = getStaff(d, orig.staff_id);
   const limits = await d.readLimits(b.policy as Address, s.wallet as Address);
   if (limits && limits.openAdvances >= limits.maxOpen) return { ok: false, message: `${s.name} has an advance open. Pay them back once it's closed.` };
@@ -504,7 +504,7 @@ export async function retireWithTx(d: Deps, staffId: number, hash: Hex): Promise
   const { transfers, time, ok } = await d.readTransfers(hash, cur.address, cur.decimals);
   if (!ok) return { ok: false, message: "That transaction failed onchain." };
   const fromMe = transfers.filter((t) => t.from.toLowerCase() === s.wallet.toLowerCase());
-  // Sent back to the team wallet = money returned; to anyone else (not the rules contract) = paid to a vendor.
+  // Sent back to the group wallet = money returned; to anyone else (not the rules contract) = paid to a vendor.
   const back = fromMe.filter((t) => t.to.toLowerCase() === b.wallet.toLowerCase());
   const mine = fromMe.filter((t) => ![b.wallet, b.policy ?? ""].map((x) => x.toLowerCase()).includes(t.to.toLowerCase()));
   if (!mine.length && !back.length) return { ok: false, message: `I can't see a ${cur.name} payment from your wallet to a vendor in that transaction.` };
@@ -534,8 +534,8 @@ export async function retireWithTx(d: Deps, staffId: number, hash: Hex): Promise
   return {
     ...out,
     message: mine.length
-      ? `Retired: ${reqMoney(r, spent)} spent and ${reqMoney(r, returned)} sent back to the team. Thank you.`
-      : `Returned in full: ${reqMoney(r, returned)} is back with the team, and the advance is closed. Thank you.`,
+      ? `Retired: ${reqMoney(r, spent)} spent and ${reqMoney(r, returned)} sent back to the group. Thank you.`
+      : `Returned in full: ${reqMoney(r, returned)} is back with the group, and the advance is closed. Thank you.`,
   };
 }
 

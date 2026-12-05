@@ -1,7 +1,7 @@
 import type { Address } from "viem";
 
 /**
- * What a team member can be paid in (v2). The float is always USD₮; Textile FX swaps into the
+ * What a group member can be paid in (v2). The float is always USD₮; Textile FX swaps into the
  * rest on Celo (addresses from Textile's address book). Amounts in the app are in whole units of
  * the member's currency; `units` converts to the token's own decimals.
  */

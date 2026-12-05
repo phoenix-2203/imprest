@@ -18,7 +18,7 @@ export const altana = createClient({
   appCode: config.attributionCodes, // ERC-8021: "altana,imprest,celo_..." on every transaction
   agentIdentity: {
     name: "Imprest",
-    description: "Team spending agent: pays each team member in their own stablecoin from a USD₮ float, within limits the owner set on chain, and closes every advance against proof of the spend.",
+    description: "Group spending agent: pays each group member in their own stablecoin from a USD₮ float, within limits the owner set on chain, and closes every advance against proof of the spend.",
     endpoint: config.publicUrl,
   },
 });

@@ -59,7 +59,7 @@ export function records(db: DatabaseSync, v: Viewer, id?: number): RecordRow[] {
     .all(...args) as RecordRow[];
 }
 
-const cur = (r: RecordRow) => r.currency ?? "cNGN"; // rows from before team rules are naira
+const cur = (r: RecordRow) => r.currency ?? "cNGN"; // rows from before group rules are naira
 /** "3 Dec 2026, 09:45" (UTC) for people; the CSV keeps ISO times. */
 const day = (t: number | null) =>
   t ? new Date(t * 1000).toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "UTC" }) + " UTC" : "";
@@ -149,18 +149,18 @@ th{color:#4a5a53;font-weight:500;width:38%}a{color:#0a6b57}.foot{color:#4a5a53;f
 <div class=slip>
 <div class=top><div><small>Receipt · #${r.id}</small><h1>${esc(b.name)}</h1></div><span class="st${r.status === "retired" ? "" : " open"}">${esc(STATUS[r.status] ?? r.status)}</span></div>
 <p class=amt>${m(r.amount)}</p>
-<p class=usd>${r.usd_cost != null && c !== "USDT" ? `Cost the team ${money("USDT", r.usd_cost)}${rate ? ` (rate: ${rate})` : ""}` : c === "USDT" ? "US dollars" : ""}</p>
+<p class=usd>${r.usd_cost != null && c !== "USDT" ? `Cost the group ${money("USDT", r.usd_cost)}${rate ? ` (rate: ${rate})` : ""}` : c === "USDT" ? "US dollars" : ""}</p>
 <table>
 ${row("To", `${esc(r.member)} · <span style="font-family:'Geist Mono',monospace">${esc(short(r.member_wallet))}</span>`)}
 ${row("For", `${esc(r.purpose)} <span style="color:#4a5a53">(${esc(r.category)})</span>`)}
 ${row("Requested", day(r.created_at))}
 ${row("Paid", r.paid_at ? `${day(r.paid_at)} · ${tx(r.pay_tx, "see the payment")}` : "")}
 ${reading?.kind === "returned"
-  ? row("Spent", `Nothing: not needed after all. ${esc(r.member)} sent the whole ${m(r.amount)} back to the team wallet${r.receipt_ref?.startsWith("tx:") ? ` · ${tx(r.receipt_ref.slice(3), "see the return")}` : ""}`)
+  ? row("Spent", `Nothing: not needed after all. ${esc(r.member)} sent the whole ${m(r.amount)} back to the group wallet${r.receipt_ref?.startsWith("tx:") ? ` · ${tx(r.receipt_ref.slice(3), "see the return")}` : ""}`)
   : r.pays_back
     ? row("Spent", `Already spent: this pays back what ${esc(r.member)} paid out of pocket over advance #${r.pays_back}. Paid and closed in the same transaction.`)
     : row("Spent", r.receipt_amount != null ? `${m(r.receipt_claimed ?? r.receipt_amount)}${r.receipt_claimed != null ? ` (the advance covered ${m(r.receipt_amount)})` : ""}${proof ? `<br>${proof}` : ""}` : r.status === "paid" ? "Waiting for the receipt" : r.status === "review" ? "Receipt with the owner" : "")}
-${row("Money to give back", reading?.kind === "returned" ? "None: returned in full" : r.settle === "forgiven" ? `None: ${m(r.settle_amount ?? 0)} left over, forgiven by the owner` : r.settle === "owed_to_member" ? `None. The team owes ${esc(r.member)} ${m(r.settle_amount ?? 0)}${r.paid_back_by ? `, paid back (#${r.paid_back_by})` : ""}` : ch != null ? (ch > 0 ? `${m(ch)}${r.settle === "owed" ? " (the owner's decision)" : ""}` : "None") : "")}
+${row("Money to give back", reading?.kind === "returned" ? "None: returned in full" : r.settle === "forgiven" ? `None: ${m(r.settle_amount ?? 0)} left over, forgiven by the owner` : r.settle === "owed_to_member" ? `None. The group owes ${esc(r.member)} ${m(r.settle_amount ?? 0)}${r.paid_back_by ? `, paid back (#${r.paid_back_by})` : ""}` : ch != null ? (ch > 0 ? `${m(ch)}${r.settle === "owed" ? " (the owner's decision)" : ""}` : "None") : "")}
 ${row("Owner's decisions", r.rejections ? `${r.rejections} receipt${r.rejections > 1 ? "s" : ""} rejected before this one was accepted` : r.settle ? "Receipt checked and accepted by the owner" : "")}
 ${row("Closed", r.retired_at ? `${day(r.retired_at)} · ${tx(r.retire_tx, "see the record", true)}` : "")}
 ${row("Note", r.note ? esc(r.note) : "")}
@@ -200,7 +200,7 @@ th{color:#4a5a53;font-size:12px;font-weight:600}.n{text-align:right;white-space:
 <div class=doc>
 <div class=top><div><small>Payout statement · ${esc(who)}</small><h1>${esc(b.name)}</h1></div>
 <div><button class=btn onclick="print()">Print or save as PDF</button> <a class=btn href="/records/${esc(key)}.csv" download>Spreadsheet (CSV)</a></div></div>
-<div class=k><div><b>${paid.length}</b><span>payouts</span></div>${usd > 0 ? `<div><b>${money("USDT", Math.round(usd * 100) / 100)}</b><span>cost to the team</span></div>` : ""}<div><b>${open}</b><span>receipts still due</span></div></div>
+<div class=k><div><b>${paid.length}</b><span>payouts</span></div>${usd > 0 ? `<div><b>${money("USDT", Math.round(usd * 100) / 100)}</b><span>cost to the group</span></div>` : ""}<div><b>${open}</b><span>receipts still due</span></div></div>
 <table><thead><tr><th>Date</th>${v.owner ? "<th>Member</th>" : ""}<th>For</th><th class=n>Amount</th><th class=n>Cost</th><th>Status</th><th></th></tr></thead><tbody>${lines || `<tr><td colspan=7>No payouts yet.</td></tr>`}</tbody></table>
 <p class=foot>Printed ${short2(Math.floor(Date.now() / 1000))}. Every payment listed here is recorded publicly and can't be changed. Issued by Imprest for ${esc(b.name)}.</p>
 </div></body></html>`;

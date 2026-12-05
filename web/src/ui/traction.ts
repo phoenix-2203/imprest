@@ -38,7 +38,7 @@ export function tally(p: Proof): { real: Tally; team: Tally } {
 const kpi = (label: string, value: string, sub?: string) =>
   `<div class="imp-kpi"><dt>${label}</dt><dd>${value}${sub ? `<small>${sub}</small>` : ""}</dd></div>`;
 
-/** The traction strip: real users first, team tests on their own line. */
+/** The traction strip: real users first, our own tests on their own line. */
 export function tractionHtml(p: Proof) {
   const { real, team } = tally(p);
   const row = (t: Tally, who: string) => `
@@ -51,10 +51,10 @@ export function tractionHtml(p: Proof) {
     </dl>`;
   return `
   <div class="imp-traction">
-    <div class="imp-traction__head"><h3>Real users</h3><span class="imp-tag imp-tag--ok">${real.stores} team${real.stores === 1 ? "" : "s"} live</span></div>
-    ${real.tx ? row(real, "Real users") : `<p class="imp-muted imp-traction__none">No real-user transactions yet. The first teams are onboarding now; they will show here, and on the proof page, the moment they happen.</p>`}
-    <div class="imp-traction__head"><h3>Team tests</h3><span class="imp-tag">labelled “team”, never counted above</span></div>
-    ${row(team, "Team tests")}
+    <div class="imp-traction__head"><h3>Real users</h3><span class="imp-tag imp-tag--ok">${real.stores} group${real.stores === 1 ? "" : "s"} live</span></div>
+    ${real.tx ? row(real, "Real users") : `<p class="imp-muted imp-traction__none">No real-user transactions yet. The first groups are onboarding now; they will show here, and on the proof page, the moment they happen.</p>`}
+    <div class="imp-traction__head"><h3>Our tests</h3><span class="imp-tag">labelled “test”, never counted above</span></div>
+    ${row(team, "Our tests")}
     <p class="imp-small imp-muted">Live from <a href="/proof.html">the proof page</a>. Each line there links to its transaction on Celoscan.</p>
   </div>`;
 }
@@ -74,8 +74,8 @@ export function caseStudyHtml(p: Proof) {
   }
   return `<article class="imp-card imp-case imp-case--empty">
     <p class="imp-eyebrow">Named user</p>
-    <h3>First teams onboarding</h3>
-    <p class="imp-muted">${real.length ? `${real.length} team${real.length === 1 ? " is" : "s are"} live outside ours. Their story goes here once they've agreed to be named; until then we only show their transactions, on the proof page.` : "No store outside the team is live yet. We won't put a made-up testimonial here: the first real business appears with its name, its staff count and links to its own transactions, once they agree."}</p>
+    <h3>First groups onboarding</h3>
+    <p class="imp-muted">${real.length ? `${real.length} group${real.length === 1 ? " is" : "s are"} live outside ours. Their story goes here once they've agreed to be named; until then we only show their transactions, on the proof page.` : "No store outside the group is live yet. We won't put a made-up testimonial here: the first real business appears with its name, its staff count and links to its own transactions, once they agree."}</p>
   </article>`;
 }
 
@@ -90,13 +90,13 @@ export function identityHtml(p: Proof) {
     <dl class="imp-dl">
       <dt>ERC-8004</dt><dd>${
         withId.length
-          ? withId.map((s) => `<a href="${agentPage(s.agentId!)}" target="_blank" rel="noopener">Agent #${esc(s.agentId)}</a>${s.team ? ' <span class="imp-tag">team</span>' : ""}`).join(" · ")
-          : "Each team wallet registers on its first agent action."
+          ? withId.map((s) => `<a href="${agentPage(s.agentId!)}" target="_blank" rel="noopener">Agent #${esc(s.agentId)}</a>${s.team ? ' <span class="imp-tag">test</span>' : ""}`).join(" · ")
+          : "Each group wallet registers on its first agent action."
       } <span class="imp-muted imp-small">(registry ${addrA(FACTS.erc8004Registry)})</span></dd>
       <dt>Self Agent ID</dt><dd class="imp-muted">Not registered yet.</dd>
-      <dt>Altana wallet</dt><dd>${first ? `${addrA(first.wallet)}${first.team ? ' <span class="imp-tag">team</span>' : ""}` : addrA(FACTS.teamStore.wallet) + ' <span class="imp-tag">team</span>'} <span class="imp-muted imp-small">one per store, the owner holds the only admin key</span></dd>
+      <dt>Altana wallet</dt><dd>${first ? `${addrA(first.wallet)}${first.team ? ' <span class="imp-tag">test</span>' : ""}` : addrA(FACTS.teamStore.wallet) + ' <span class="imp-tag">test</span>'} <span class="imp-muted imp-small">one per store, the owner holds the only admin key</span></dd>
       <dt>Attribution tag</dt><dd><code>${esc(tag)}</code> ${copyBtn(tag, "Copy")}<br><span class="imp-muted imp-small">on every transaction (ERC-8021); the proof page checks each one</span></dd>
-      <dt>Teams</dt><dd>${stores.filter((s) => s.live).length} live · first ${stores[0] ? day(stores[0].since) : "–"}</dd>
+      <dt>Groups</dt><dd>${stores.filter((s) => s.live).length} live · first ${stores[0] ? day(stores[0].since) : "–"}</dd>
     </dl>
   </article>`;
 }
