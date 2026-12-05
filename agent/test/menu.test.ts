@@ -117,3 +117,8 @@ test("an open advance adds a 'return it all' link to the menu", () => {
   const urls = kb.inline_keyboard.flat().map((b: any) => b.url).filter(Boolean);
   assert.deepEqual(urls, ["https://x/staff.html#inv&returnall=1"]);
 });
+
+test("the menu has a status button that lists where the member stands", async () => {
+  const kb = staffMenu(0);
+  assert.ok(kb.inline_keyboard.flat().some((b: any) => b.callback_data === "m:status" && /My status/.test(b.text)));
+});

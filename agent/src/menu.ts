@@ -47,7 +47,7 @@ const amountIn = (t: string) => {
 export function staffMenu(owed: number, returnUrl?: string, bills = false, cur = "cNGN", returnAllUrl?: string) {
   const kb = new InlineKeyboard().text("💵 Ask for money", "m:cash").text("🧾 Prove a spend", "m:rcpt").row();
   if (bills) kb.text("📱 Buy airtime", "m:air").text("💡 Pay for light", "m:elec").row();
-  kb.text("📊 My limits", "m:lim");
+  kb.text("📋 My status", "m:status").text("📊 My limits", "m:lim");
   if (owed > 0 && returnUrl) kb.url(`↩️ Return ${money(cur, owed)}`, returnUrl);
   // An open advance that wasn't needed after all goes back whole.
   if (returnAllUrl) kb.row().url("↩️ Didn't use it? Return it all", returnAllUrl);
@@ -61,6 +61,8 @@ export function installMenu(
     staffOf(ctx: Context): Staff | undefined;
     menuFor(s: Staff): InlineKeyboard;
     limitsText(s: Staff): Promise<string>;
+    /** Where the member stands (open advances, receipts with the owner, change, owed to them). */
+    statusText?(s: Staff): string;
     after(r: PettyRequest | undefined, out: Outcome): Promise<void>;
     txLink(h?: string | null): string;
     bills?: boolean;
@@ -136,7 +138,7 @@ export function installMenu(
     return ctx.reply("What do you need?", { reply_markup: h.menuFor(s) });
   });
 
-  bot.callbackQuery(/^m:(cash|rcpt|air|elec|lim|menu)$/, async (ctx) => {
+  bot.callbackQuery(/^m:(cash|rcpt|air|elec|lim|status|menu)$/, async (ctx) => {
     await ctx.answerCallbackQuery();
     const s = h.staffOf(ctx);
     if (!s) return;
@@ -148,6 +150,7 @@ export function installMenu(
     clear(ctx);
     if (m === "rcpt") return show(ctx, `🧾 Paid the vendor from your wallet? Paste that payment's transaction hash.\nOr send a photo of the receipt (add the amount as a caption if you like).`);
     if (m === "lim") return show(ctx, await h.limitsText(s), new InlineKeyboard().text("↩️ Menu", "m:menu"));
+    if (m === "status") return show(ctx, h.statusText?.(s) ?? "Nothing to show yet.", new InlineKeyboard().text("↩️ Menu", "m:menu"));
     return show(ctx, "What do you need?", h.menuFor(s));
   });
 

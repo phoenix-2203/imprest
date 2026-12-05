@@ -184,7 +184,7 @@ export function makeBot(deps: Deps): Bot & { hooks: BotHooks } {
     const open = db.prepare("SELECT 1 FROM requests WHERE staff_id = ? AND status = 'paid'").get(s.id);
     return staffMenu(o?.amount ?? 0, returnUrl(s), config.bills, o?.currency ?? memberCur(business(s.business_id), s), open ? returnAllUrl(s) : undefined);
   };
-  const handleText = installMenu(bot, deps, { staffOf, menuFor, limitsText, after: (r, out) => afterOutcome(r, out), txLink: tx, bills: config.bills });
+  const handleText = installMenu(bot, deps, { staffOf, menuFor, limitsText, statusText, after: (r, out) => afterOutcome(r, out), txLink: tx, bills: config.bills });
 
   bot.command("limits", async (ctx) => {
     const s = staffOf(ctx);
@@ -263,7 +263,9 @@ export function makeBot(deps: Deps): Bot & { hooks: BotHooks } {
       const o = accept && after?.settle === "owed" ? owedNow(db, s.id) : null;
       await bot.api.sendMessage(s.tg_id, text, { reply_markup: o ? returnButton(s.invite_token, o.amount, o.currency) : undefined }).catch(() => {});
     }
-    await afterOutcome(out.request, out);
+    // A rejected receipt puts the advance back to "paid"; don't announce the old payment again.
+    if (accept) await afterOutcome(out.request, out);
+    else console.log(`[receipt] #${id} rejected by the owner | ${out.message.split("\n")[0]}`);
     const b = business(r.business_id);
     if (out.ok && after?.settle === "owed_to_member")
       await tellOwner(b, `The team owes ${s.name} ${reqMoney(r, after.settle_amount ?? 0)} for the over-spend on ${r.purpose}.`, new InlineKeyboard().text(`Pay it back now`, `pb:${r.id}`));
