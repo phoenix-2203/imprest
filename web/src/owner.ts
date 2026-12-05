@@ -548,6 +548,36 @@ function wireSettling() {
   });
 }
 
+/** What the dashboard shows that can change from Telegram: requests, receipts, money owed either way. */
+function boardState(me: any): string {
+  return JSON.stringify([
+    me.requests.map((r: any) => [r.id, r.status, r.settle ?? null, r.receipt_amount ?? null]),
+    me.staff.map((s: any) => [s.id, s.active, s.owed ?? null, s.owedToThem ?? null]),
+  ]);
+}
+
+/**
+ * New requests and receipts arrive from Telegram while the dashboard is open: check every 15 seconds
+ * (and when the tab comes back) and redraw, unless the owner is typing in a field.
+ */
+let watcher: ReturnType<typeof setInterval> | undefined;
+function watchForChanges(me: any) {
+  if (watcher) clearInterval(watcher);
+  const seen = boardState(me);
+  const check = async () => {
+    if (document.hidden) return;
+    const el = document.activeElement as HTMLElement | null;
+    if (el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) return;
+    const now = await api("/api/me", { token: store.token }).catch(() => null);
+    if (now?.requests && boardState(now) !== seen) {
+      clearInterval(watcher);
+      render();
+    }
+  };
+  watcher = setInterval(check, 15_000);
+  document.onvisibilitychange = () => void (document.hidden || check());
+}
+
 async function dashboardView(me: any) {
   const [usdt, cngn] = await Promise.all([TOKENS.USDT, TOKENS.cNGN].map((t) => pub.readContract({ address: t, abi: erc20, functionName: "balanceOf", args: [me.business.wallet] })));
   const celoBal = await pub.getBalance({ address: me.business.wallet });
@@ -578,6 +608,7 @@ async function dashboardView(me: any) {
   const needs = me.requests.filter((r: any) => r.status === "pending_approval" || r.status === "review");
   // Over-spends the owner accepted: the group owes the member, paid back with one tap.
   const owedToThem = me.staff.flatMap((s: any) => (s.owedToThem ?? []).map((o: any) => ({ ...o, name: s.name })));
+  watchForChanges(me);
   const pct = floatCap > 0 ? Math.min(100, Math.round((paidToday / floatCap) * 100)) : 0;
   app.innerHTML = `
   <div class="imp-ow-head"><div><p class="imp-eyebrow" style="margin:0">Owner · <button type=button class=linkbtn id=rename aria-label="Rename the group">Rename</button></p><h1 id=teamName>${esc(me.business.name)}</h1>
