@@ -151,3 +151,21 @@ test("receipts and the full record: owner sees the team, a member only their own
   assert.equal((await a.request(`/records/nope.csv`)).status, 404);
   assert.equal((await a.request(`/slip/${bo}/999`)).status, 404);
 });
+
+test("proof tags follow TEAM_WALLETS as it is now: a wallet added later re-tags its old rows as test", async () => {
+  const db = openDb("/tmp", ":memory:");
+  const W = "0x2aD342e0E8BcEAA2e4E31A29250b0b5800de52a0";
+  db.prepare("INSERT INTO businesses (name, wallet, owner_token, created_at) VALUES ('Ph0enix Stores', ?, 'o', 1)").run(W);
+  db.prepare("INSERT INTO businesses (name, wallet, owner_token, created_at) VALUES ('Quabnix', '0xec509acEb3A67083F701fa330cD5b0F4cBDb089e', 'q', 1)").run();
+  const ins = db.prepare("INSERT INTO txlog (hash, business_id, kind, detail, counterparty, team, created_at) VALUES (?, ?, 'disburse', 'x', ?, 0, 5)");
+  ins.run(`0x${"1".repeat(64)}`, 1, "0x00000000000000000000000000000000000000a1"); // logged before the wallet was listed
+  ins.run(`0x${"2".repeat(64)}`, 2, "0x00000000000000000000000000000000000000a2");
+  const engine = { db, isTeam: (w: string) => w.toLowerCase() === W.toLowerCase() } as unknown as Deps;
+  const a = makeApi({ engine, botUsername: "B", dataDir: "/tmp", sessionKey: () => KEY, policyOf: async () => POLICY });
+  const p = (await (await a.request("/api/proof")).json()) as any;
+  const byGroup = Object.fromEntries(p.transactions.map((t: any) => [t.business, t.team]));
+  assert.equal(byGroup["Ph0enix Stores"], 1);
+  assert.equal(byGroup["Quabnix"], 0);
+  assert.equal(p.staffPaid, 1); // only Quabnix's member counts as a real person paid
+  assert.equal(p.transactions[0].wallet, undefined);
+});

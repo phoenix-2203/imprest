@@ -426,10 +426,22 @@ export function makeApi(d: ApiDeps): Hono {
 
   app.get("/api/proof", (c) => {
     const rows = db
-      .prepare("SELECT t.hash, t.kind, t.detail, t.counterparty, t.team, t.verified, t.created_at, b.name AS business FROM txlog t LEFT JOIN businesses b ON b.id = t.business_id ORDER BY t.created_at DESC LIMIT 500")
+      .prepare("SELECT t.hash, t.kind, t.detail, t.counterparty, t.team, t.verified, t.created_at, b.name AS business, b.wallet FROM txlog t LEFT JOIN businesses b ON b.id = t.business_id ORDER BY t.created_at DESC LIMIT 500")
       .all() as any[];
+    // "test" or "real user" follows TEAM_WALLETS as it is now, so adding a wallet there re-tags its past rows too.
+    const tagged = (wallet: string | null, stored: number) => (wallet && d.engine.isTeam ? (d.engine.isTeam(wallet) ? 1 : 0) : stored);
+    for (const r of rows) {
+      r.team = tagged(r.wallet, r.team);
+      delete r.wallet;
+    }
     const businesses = db.prepare("SELECT COUNT(*) AS n FROM businesses WHERE session_json IS NOT NULL").get() as { n: number };
-    const paidStaff = db.prepare("SELECT COUNT(DISTINCT counterparty) AS n FROM txlog WHERE kind = 'disburse' AND team = 0").get() as { n: number };
+    const paidStaff = {
+      n: new Set(
+        (db.prepare("SELECT t.counterparty, t.team, b.wallet FROM txlog t LEFT JOIN businesses b ON b.id = t.business_id WHERE t.kind = 'disburse'").all() as any[])
+          .filter((x) => !tagged(x.wallet, x.team))
+          .map((x) => String(x.counterparty).toLowerCase()),
+      ).size,
+    };
     const x402 = db.prepare("SELECT COUNT(*) AS n FROM txlog WHERE verified IS NOT NULL").get() as { n: number };
     // Stores and their ERC-8004 agent ids, our own test stores marked team, so the page can show identities honestly.
     const stores = (db.prepare("SELECT name, wallet, agent_id, session_json IS NOT NULL AS live, created_at FROM businesses ORDER BY created_at").all() as any[]).map((b) => ({
