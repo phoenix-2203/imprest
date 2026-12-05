@@ -44,7 +44,7 @@
 .imp-ow-meter { height: 8px; border-radius: 99px; background: rgb(255 255 255 / 0.3); margin: 1rem 0 0.4rem; overflow: hidden; }
 .imp-ow-meter div { height: 100%; background: #fff; border-radius: inherit; }
 .imp-ow-kpis { display: grid; gap: 0.75rem; }
-.imp-ow-kpis > div { background: var(--card); border: 1px solid var(--rule); border-radius: var(--r-card); padding: 0.9rem 1.1rem; box-shadow: 0 1px 2px rgb(11 31 23 / 0.04); }
+.imp-ow-kpis > div, .imp-ow-kpis > a { background: var(--card); border: 1px solid var(--rule); border-radius: var(--r-card); padding: 0.9rem 1.1rem; box-shadow: 0 1px 2px rgb(11 31 23 / 0.04); }
 .imp-ow-kpis small, .imp-ow-kpis span { display: block; color: var(--ink-2); font-size: 0.8125rem; }
 .imp-ow-kpis b { font: 700 1.75rem/1.15 var(--font-display); letter-spacing: -0.04em; }
 .imp-ow-needs { border-color: color-mix(in srgb, var(--tang) 35%, var(--rule)); }
@@ -80,3 +80,37 @@
 .imp-legacy .rcptform .rcptWhat label { white-space: nowrap; font-size: 0.9rem; }
 .imp-legacy .aiToggle { display: inline-flex; align-items: center; gap: 0.5rem; font-weight: 600; margin: 0.3rem 0; }
 .imp-legacy .aiToggle input { width: auto; height: auto; min-height: 0; margin: 0; accent-color: var(--green-700); }
+
+/* Owner dashboard tabs: a sidebar on wide screens, a bottom tab bar on phones. */
+.imp-legacy:has(.imp-ow-shell) { max-width: 1180px; }
+.imp-ow-shell { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 2rem; align-items: start; }
+.imp-ow-main { min-width: 0; }
+.imp-ow-tabs { position: sticky; top: 1rem; display: flex; flex-direction: column; gap: 0.25rem; margin-top: 0.5rem; }
+.imp-ow-tabs a { position: relative; display: flex; align-items: center; gap: 0.7rem; min-height: 44px; padding: 0 0.8rem; border-radius: 12px; color: var(--ink); text-decoration: none; font-weight: 500; }
+.imp-ow-tabs a:hover { background: var(--paper-2); }
+.imp-ow-tabs a[aria-current="page"] { background: var(--green-wash); color: var(--green-700); font-weight: 600; }
+.imp-ow-tabs a span { flex: 1; }
+.imp-ow-badge { min-width: 22px; height: 22px; padding: 0 6px; box-sizing: border-box; border-radius: 99px; background: var(--tang); color: #fff; font: 700 12px/1 var(--font-ui); display: inline-grid; place-items: center; }
+.imp-ow-needsum { display: flex; flex-direction: column; gap: 0.45rem; text-decoration: none; color: var(--ink); border-color: color-mix(in srgb, var(--tang) 35%, var(--rule)); }
+.imp-ow-needsum:hover { border-color: var(--tang); }
+.imp-ow-needsum__h { display: flex; align-items: center; gap: 0.6rem; font-size: 1.0625rem; margin-bottom: 0.2rem; }
+.imp-ow-needsum__h > span { margin-left: auto; color: var(--green-500); font-weight: 600; font-size: 0.9375rem; }
+.imp-ow-needsum__i { color: var(--ink-2); font-size: 0.9375rem; }
+.imp-ow-needsum__i b { color: var(--ink); font-weight: 600; }
+a.imp-ow-kpilink { display: block; text-decoration: none; color: var(--ink); border-color: color-mix(in srgb, var(--tang) 35%, var(--rule)); }
+a.imp-ow-kpilink:hover { border-color: var(--tang); }
+.imp-ow-latest { display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; margin: 0; padding: 0.6rem 0; border-bottom: 1px solid var(--rule); font-size: 0.9375rem; }
+.imp-ow-latest:last-child { border-bottom: 0; }
+@media (max-width: 760px) {
+  .imp-ow-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.5rem; }
+  .imp-ow-kpis > div, .imp-ow-kpis > a { padding: 0.7rem 0.8rem; }
+  .imp-ow-kpis span { display: none; }
+  .imp-ow-kpis small { font-size: 0.75rem; }
+  .imp-ow-shell { display: block; }
+  .imp-ow-main { padding-bottom: 76px; }
+  .imp-ow-tabs { position: fixed; z-index: 50; left: 0; right: 0; bottom: 0; top: auto; margin: 0; flex-direction: row; gap: 0; background: var(--card); border-top: 1px solid var(--rule); padding: 6px 4px calc(6px + env(safe-area-inset-bottom)); }
+  .imp-ow-tabs a { flex: 1 1 0; min-width: 0; flex-direction: column; justify-content: center; gap: 2px; padding: 4px 0; font-size: 11px; color: var(--ink-2); }
+  .imp-ow-tabs a span { flex: none; white-space: nowrap; }
+  .imp-ow-tabs a[aria-current="page"], .imp-ow-tabs a:hover { background: none; color: var(--green-500); }
+  .imp-ow-tabs .imp-ow-badge { position: absolute; top: 0; left: calc(50% + 4px); border: 2px solid var(--card); min-width: 20px; height: 20px; font-size: 11px; }
+}

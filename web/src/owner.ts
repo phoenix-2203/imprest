@@ -548,6 +548,52 @@ function wireSettling() {
   });
 }
 
+const ICON = (d: string) => `<svg width=22 height=22 viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round aria-hidden=true>${d}</svg>`;
+const TABS = [
+  { id: "home", label: "Home", icon: ICON('<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>') },
+  { id: "needs", label: "Needs you", icon: ICON('<path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8"/><path d="M10 20a2 2 0 0 0 4 0"/>') },
+  { id: "members", label: "Members", icon: ICON('<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.5 3.4-5.5 6.5-5.5s5.7 2 6.5 5.5"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14.8c2 .7 3.2 2.5 3.6 5.2"/>') },
+  { id: "activity", label: "Activity", icon: ICON('<path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/>') },
+  { id: "settings", label: "Settings", icon: ICON('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>') },
+];
+/** The open tab, from ?tab= (so a link or the back button lands on it); kept across redraws. */
+const tabNow = () => {
+  const t = new URLSearchParams(location.search).get("tab") ?? "home";
+  return TABS.some((x) => x.id === t) ? t : "home";
+};
+function showTab(t: string) {
+  document.querySelectorAll<HTMLElement>(".imp-ow-main > section[data-tab]").forEach((s) => (s.hidden = s.dataset.tab !== t));
+  document.querySelectorAll<HTMLElement>(".imp-ow-tabs [data-tab-link]").forEach((a) =>
+    a.dataset.tabLink === t ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"),
+  );
+  const label = TABS.find((x) => x.id === t)?.label;
+  document.title = `${label && t !== "home" ? `${label} · ` : ""}Owner · Imprest`;
+}
+function wireTabs() {
+  showTab(tabNow());
+  document.querySelectorAll<HTMLAnchorElement>("[data-tab-link]").forEach((a) => {
+    a.onclick = (e) => {
+      e.preventDefault();
+      const t = a.dataset.tabLink!;
+      if (t !== tabNow()) history.pushState(null, "", t === "home" ? location.pathname : `?tab=${t}`);
+      showTab(t);
+      window.scrollTo({ top: 0 });
+    };
+  });
+  // A link to the wallet card (e.g. "address and QR code") opens Home first.
+  document.querySelectorAll<HTMLAnchorElement>('a[href="#teamWallet"]').forEach((a) => {
+    a.onclick = (e) => {
+      e.preventDefault();
+      history.pushState(null, "", location.pathname);
+      showTab("home");
+      document.getElementById("teamWallet")?.scrollIntoView({ behavior: "smooth" });
+    };
+  });
+}
+window.addEventListener("popstate", () => {
+  if (document.querySelector(".imp-ow-tabs")) showTab(tabNow());
+});
+
 /** What the dashboard shows that can change from Telegram: requests, receipts, money owed either way. */
 function boardState(me: any): string {
   return JSON.stringify([
@@ -610,11 +656,19 @@ async function dashboardView(me: any) {
   const owedToThem = me.staff.flatMap((s: any) => (s.owedToThem ?? []).map((o: any) => ({ ...o, name: s.name })));
   watchForChanges(me);
   const pct = floatCap > 0 ? Math.min(100, Math.round((paidToday / floatCap) * 100)) : 0;
+  const waiting = needs.length + owedToThem.length;
+  const latest = me.requests.slice(0, 3);
   app.innerHTML = `
+  <div class=imp-ow-shell>
+  <nav class=imp-ow-tabs aria-label="Owner sections">${TABS.map(
+    (t) => `<a href="?tab=${t.id}" data-tab-link="${t.id}">${t.icon}<span>${t.label}</span>${t.id === "needs" && waiting ? `<b class=imp-ow-badge aria-label="${waiting} waiting">${waiting}</b>` : ""}</a>`,
+  ).join("")}</nav>
+  <div class=imp-ow-main>
   <div class="imp-ow-head"><div><p class="imp-eyebrow" style="margin:0">Owner · <button type=button class=linkbtn id=rename aria-label="Rename the group">Rename</button></p><h1 id=teamName>${esc(me.business.name)}</h1>
     <form id=renameForm hidden class=renameform><input id=newName maxlength=80 value="${esc(me.business.name)}" aria-label="Group name"> <button>Save</button> <button type=button class=ghost id=renameCancel>Cancel</button><div id=renameOut class=msg></div></form></div>
     <span class="imp-stamp imp-stamp--${me.business.live ? "on" : "off"}">${me.business.live ? `Agent on${daysLeft != null ? ` · ${Math.max(0, daysLeft)} days left` : ""}` : "Agent off"}</span></div>
-  ${v2 && latestTeam != null && getAddress(latestTeam) !== getAddress(me.business.policy) ? `<p class="imp-note imp-note--warn">There's a newer group contract: payouts in other currencies need it. Press <b>Revoke the agent now</b> below, then <b>Move to the new group contract</b>. Your wallet and USD₮ stay as they are.</p>` : ""}
+  <section data-tab=home>
+  ${v2 && latestTeam != null && getAddress(latestTeam) !== getAddress(me.business.policy) ? `<p class="imp-note imp-note--warn">There's a newer group contract: payouts in other currencies need it. Press <b>Revoke the agent now</b> in Settings, then <b>Move to the new group contract</b>. Your wallet and USD₮ stay as they are.</p>` : ""}
   ${usdt === 0n ? `<p class="imp-note imp-note--warn"><b>Add your group's USD₮ float to start paying members.</b> Send USD₮ on the Celo network to the group wallet: <a href="#teamWallet">address and QR code</a>. Members' requests wait until it arrives.</p>` : ""}
   ${daysLeft != null && daysLeft <= 3 ? `<p class="imp-note imp-note--warn">The agent's key ${daysLeft <= 0 ? "has expired" : `expires in ${daysLeft} day${daysLeft === 1 ? "" : "s"}`}. Revoke it and switch the agent on again to keep payouts running.</p>` : ""}
   <div class="imp-ow-top">
@@ -627,10 +681,32 @@ async function dashboardView(me: any) {
     </div>
     <div class="imp-ow-kpis">
       <div><small>Open advances</small><b>${open.length}</b><span>${cash(open.reduce((s: number, r: any) => s + cost(r), 0))} waiting for receipts</span></div>
-      <div><small>Needs you</small><b>${needs.length}</b><span>${needs.length ? "approvals and receipts below" : "nothing waiting"}</span></div>
+      <a href="?tab=needs" data-tab-link=needs class=imp-ow-kpilink><small>Needs you</small><b>${waiting}</b><span>${waiting ? "tap to open" : "nothing waiting"}</span></a>
       <div><small>${v2 ? "Members" : "Staff"}</small><b>${me.staff.filter((s: any) => s.active).length}</b><span>${v2 ? "in the group" : "on the petty cash list"}</span></div>
     </div>
   </div>
+  ${waiting ? `<a class="card imp-ow-needsum" href="?tab=needs" data-tab-link=needs>
+    <span class=imp-ow-needsum__h><b class=imp-ow-badge>${waiting}</b> <b>Needs you</b> <span>Open →</span></span>
+    ${needs.slice(0, 3).map((r: any) => `<span class=imp-ow-needsum__i>${r.status === "review" ? `<b>${esc(r.staff_name)}</b> sent a receipt for the ${amt(r, r.amount)} ${esc(r.purpose)} advance` : `<b>${esc(r.staff_name)}</b> asks for ${amt(r, r.amount)} for ${esc(r.purpose)}`}</span>`).join("")}
+    ${owedToThem.slice(0, Math.max(0, 3 - needs.length)).map((o: any) => `<span class=imp-ow-needsum__i>The group owes <b>${esc(o.name)}</b> ${esc(money(o.currency, o.amount))}</span>`).join("")}
+  </a>` : ""}
+  ${v2 ? `<div class=card id=returnsCard hidden><h2>Returned money</h2><div id=returnsBody></div><div id=returnsOut class=msg aria-live=polite></div></div>` : ""}
+  <div class=card>
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:.75rem"><h2 style="margin:0">Latest</h2><a href="?tab=activity" data-tab-link=activity>All activity →</a></div>
+    ${latest.map((r: any) => `<p class=imp-ow-latest><span>${esc(r.staff_name)} · ${amt(r, r.amount)} · ${esc(r.purpose)}</span><span class="pill ${esc(r.status)}">${esc(r.status.replace("_", " "))}</span></p>`).join("") || `<p class=muted style="margin:.5rem 0 0">Nothing yet.</p>`}
+  </div>
+  <div class=card id=teamWallet>
+    <h2>${v2 ? "Group wallet" : "Store wallet"}</h2>
+    <p class=muted>Your float lives here. Top it up with USD₮ <b>on the Celo network</b>, from an exchange or any Celo wallet. Tokens sent on another network (Ethereum, Tron, BNB…) won't arrive. Only your passkey can move it.</p>
+    <div class=fundbox>
+      <code class="mono fundaddr" id=fundAddr>${esc(me.business.wallet)}</code>
+      <p class=fundbtns><button type=button id=copyAddr>Copy address</button> <button type=button class=ghost id=showQr>Show QR code</button> <a class="btn ghost" href="https://celoscan.io/address/${esc(me.business.wallet)}" target=_blank>View on Celoscan</a></p>
+      <div id=qrBox hidden></div>
+    </div>
+    <span class=muted style="font-size:.85rem">Rules contract: <a class=mono href="https://celoscan.io/address/${esc(me.business.policy)}" target=_blank>${short(me.business.policy)}</a></span>
+  </div>
+  </section>
+  <section data-tab=needs>
   <div class="card imp-ow-needs">
     <h2>Needs you</h2>
     ${
@@ -663,64 +739,17 @@ async function dashboardView(me: any) {
       .join("")}
     <div id=needOut class=msg aria-live=polite></div>
   </div>
-  <div class=card id=teamWallet>
-    <h2>${v2 ? "Group wallet" : "Store wallet"}</h2>
-    <p class=muted>Your float lives here. Top it up with USD₮ <b>on the Celo network</b>, from an exchange or any Celo wallet. Tokens sent on another network (Ethereum, Tron, BNB…) won't arrive. Only your passkey can move it.</p>
-    <div class=fundbox>
-      <code class="mono fundaddr" id=fundAddr>${esc(me.business.wallet)}</code>
-      <p class=fundbtns><button type=button id=copyAddr>Copy address</button> <button type=button class=ghost id=showQr>Show QR code</button> <a class="btn ghost" href="https://celoscan.io/address/${esc(me.business.wallet)}" target=_blank>View on Celoscan</a></p>
-      <div id=qrBox hidden></div>
-    </div>
-    <span class=muted style="font-size:.85rem">Rules contract: <a class=mono href="https://celoscan.io/address/${esc(me.business.policy)}" target=_blank>${short(me.business.policy)}</a></span>
-  </div>
+  </section>
+  <section data-tab=settings>
   ${me.business.ai?.available ? `<div class=card><h2>AI helper</h2>
     <p class=muted>Members can write to the Telegram bot in their own words ("I need 20 dollars for hosting", "it came to 5.40"). The AI only works out what they mean; every request still needs their Yes, your limits and your rules, and receipt photos still come to you. Their messages and receipt photos are read by Groq to do this.</p>
     <label class=aiToggle><input type=checkbox id=aiChat ${me.business.ai.on ? "checked" : ""}> Use the AI helper for this group</label><div id=aiOut class=msg></div></div>` : ""}
-  ${v2 ? `<div class=card id=returnsCard hidden><h2>Returned money</h2><div id=returnsBody></div><div id=returnsOut class=msg aria-live=polite></div></div>` : ""}
   <div class=card>
     <h2>Get approvals on Telegram</h2>
     <p class=muted>Open this once on your phone so the agent can ask you before large payments and tell you about every payment.</p>
     <a class=btn href="${esc(me.business.ownerLink)}" target=_blank>Connect my Telegram</a>
     <a class="btn ghost" href="/report/${esc(store.token)}/${month}" target=_blank>This month's ${v2 ? "spending" : "petty cash"} book</a>
     <p class=muted style="font-size:.85rem;margin-top:.8rem">Open this dashboard on another device: <button class=ghost data-copy="${esc(`${location.origin}/owner.html#owner=${store.token}&wallet=${me.business.wallet}`)}">Copy private dashboard link</button> Keep it private: it shows your books (it can't move money; that needs your passkey).</p>
-  </div>
-  <div class=card>
-    <h2>${v2 ? "Members" : "Staff"}</h2>
-    <table><thead><tr><th>Name</th><th>Wallet</th>${v2 ? "<th>Usually paid in</th>" : ""}<th>Per request</th><th>Per day</th><th>Change owed</th><th>Telegram</th><th></th></tr></thead><tbody>
-    ${me.staff
-      .filter((s: any) => s.active)
-      .map(
-        (s: any) => `<tr><td>${esc(s.name)}</td><td class=mono>${short(s.wallet)}</td>${v2 ? `<td>${esc(CURRENCIES[s.currency ?? "USDT"]?.name ?? s.currency)}</td>` : ""}<td>${cash(s.per_request)}</td><td>${cash(s.daily)}</td><td>${(s.owed ?? []).length ? `<b style="color:var(--warn)">${(s.owed as any[]).map((o) => (v2 ? money(o.currency, o.amount) : naira(o.amount))).join(" + ")}</b> <button class="ghost sm" data-forgive="${s.id}">Forgive</button>` : "—"}</td>
-        <td>${s.linked ? "linked · " : ""}<button class=ghost data-copy="${esc(s.inviteLink)}">Copy Telegram invite</button>
-          <button class=ghost data-copy="${esc(location.origin + s.webLink)}">Copy web link</button></td>
-        <td><button class=ghost data-edit='${esc(JSON.stringify({ name: s.name, wallet: s.wallet, per: s.per_request, day: s.daily, currency: s.currency }))}'>Edit limits</button>
-          <button class=danger data-remove="${s.id}" data-wallet="${esc(s.wallet)}">Remove</button></td></tr>`,
-      )
-      .join("") || `<tr><td colspan=8 class=muted>${v2 ? "No members yet. Add the first one below." : "No staff yet."}</td></tr>`}
-    </tbody></table>
-    <h2 style="margin-top:1.2rem" id=formTitle>Add someone</h2>
-    <div class=row>
-      <div><label>Name</label><input id=sName placeholder="e.g. Ana"></div>
-      <div><label>Their Celo wallet</label><input id=sWallet placeholder="0x…"></div>
-      ${v2 ? `<div><label>Usually paid in</label><select id=sCur>${Object.entries(CURRENCIES).map(([c, x]) => `<option value=${c}>${x.name} · ${x.country}</option>`).join("")}</select><span class=muted style="font-size:.8rem;display:block;margin-top:.25rem">Their default. They can pick another currency on any request.</span></div>` : ""}
-      <div><label>Max per request (${v2 ? "$" : "₦"})</label><input id=sPer type=number value=${v2 ? 25 : 10000}></div>
-      <div><label>Max per day (${v2 ? "$" : "₦"})</label><input id=sDay type=number value=${v2 ? 50 : 20000}></div>
-    </div>
-    <p><button id=add>Add and set their limits on Celo</button></p><div id=addOut class=msg></div>
-  </div>
-  <div class=card>
-    <div style="display:flex;justify-content:space-between;align-items:center;gap:.75rem;flex-wrap:wrap"><h2 style="margin:0">Recent requests</h2>
-      <div><a class="btn ghost" href="/statement/${esc(store.token)}" target=_blank>All payouts (PDF)</a> <a class="btn ghost" href="/records/${esc(store.token)}.csv" download>Spreadsheet (CSV)</a></div></div>
-    <table><thead><tr><th>When</th><th>Who</th><th>For</th><th>Amount</th><th>Status</th><th>Onchain</th></tr></thead><tbody>
-    ${me.requests
-      .map(
-        (r: any) => `<tr><td>${new Date(r.created_at * 1000).toLocaleString("en-NG", { dateStyle: "short", timeStyle: "short" })}</td><td>${esc(r.staff_name)}</td>
-        <td>${esc(r.purpose)} <span class=muted>(${esc(r.category)})</span></td><td>${amt(r, r.amount)}${dollars(r)}${r.receipt_amount != null ? `<br><span class=muted>${settleText(r, amt)}</span>` : ""}</td>
-        <td><span class="pill ${esc(r.status)}">${esc(r.status.replace("_", " "))}</span></td>
-        <td>${txLink(r.pay_tx, "paid")} ${txLink(r.retire_tx, "retired", true)} <a href="/slip/${esc(store.token)}/${r.id}" target=_blank>receipt</a> ${r.receipt_path ? `<a href="/receipt/${esc(store.token)}/${r.id}" target=_blank>photo</a>` : ""}</td></tr>`,
-      )
-      .join("") || `<tr><td colspan=6 class=muted>Nothing yet.</td></tr>`}
-    </tbody></table>
   </div>
   <div class=card>
     <h2>Settings</h2>
@@ -758,7 +787,52 @@ async function dashboardView(me: any) {
     <h2>Switch the agent off</h2>
     <p class=muted>Revokes the agent's key on Celo in one transaction. It can't convert or pay anything after this. Your money stays in your wallet.</p>
     <button class=danger id=revoke ${me.business.live ? "" : "disabled"}>Revoke the agent now</button><div id=revOut class=msg></div>
-  </div>`;
+  </div>
+  </section>
+  <section data-tab=members>
+  <div class=card>
+    <h2>${v2 ? "Members" : "Staff"}</h2>
+    <table><thead><tr><th>Name</th><th>Wallet</th>${v2 ? "<th>Usually paid in</th>" : ""}<th>Per request</th><th>Per day</th><th>Change owed</th><th>Telegram</th><th></th></tr></thead><tbody>
+    ${me.staff
+      .filter((s: any) => s.active)
+      .map(
+        (s: any) => `<tr><td>${esc(s.name)}</td><td class=mono>${short(s.wallet)}</td>${v2 ? `<td>${esc(CURRENCIES[s.currency ?? "USDT"]?.name ?? s.currency)}</td>` : ""}<td>${cash(s.per_request)}</td><td>${cash(s.daily)}</td><td>${(s.owed ?? []).length ? `<b style="color:var(--warn)">${(s.owed as any[]).map((o) => (v2 ? money(o.currency, o.amount) : naira(o.amount))).join(" + ")}</b> <button class="ghost sm" data-forgive="${s.id}">Forgive</button>` : "—"}</td>
+        <td>${s.linked ? "linked · " : ""}<button class=ghost data-copy="${esc(s.inviteLink)}">Copy Telegram invite</button>
+          <button class=ghost data-copy="${esc(location.origin + s.webLink)}">Copy web link</button></td>
+        <td><button class=ghost data-edit='${esc(JSON.stringify({ name: s.name, wallet: s.wallet, per: s.per_request, day: s.daily, currency: s.currency }))}'>Edit limits</button>
+          <button class=danger data-remove="${s.id}" data-wallet="${esc(s.wallet)}">Remove</button></td></tr>`,
+      )
+      .join("") || `<tr><td colspan=8 class=muted>${v2 ? "No members yet. Add the first one below." : "No staff yet."}</td></tr>`}
+    </tbody></table>
+    <h2 style="margin-top:1.2rem" id=formTitle>Add someone</h2>
+    <div class=row>
+      <div><label>Name</label><input id=sName placeholder="e.g. Ana"></div>
+      <div><label>Their Celo wallet</label><input id=sWallet placeholder="0x…"></div>
+      ${v2 ? `<div><label>Usually paid in</label><select id=sCur>${Object.entries(CURRENCIES).map(([c, x]) => `<option value=${c}>${x.name} · ${x.country}</option>`).join("")}</select><span class=muted style="font-size:.8rem;display:block;margin-top:.25rem">Their default. They can pick another currency on any request.</span></div>` : ""}
+      <div><label>Max per request (${v2 ? "$" : "₦"})</label><input id=sPer type=number value=${v2 ? 25 : 10000}></div>
+      <div><label>Max per day (${v2 ? "$" : "₦"})</label><input id=sDay type=number value=${v2 ? 50 : 20000}></div>
+    </div>
+    <p><button id=add>Add and set their limits on Celo</button></p><div id=addOut class=msg></div>
+  </div>
+  </section>
+  <section data-tab=activity>
+  <div class=card>
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:.75rem;flex-wrap:wrap"><h2 style="margin:0">Recent requests</h2>
+      <div><a class="btn ghost" href="/statement/${esc(store.token)}" target=_blank>All payouts (PDF)</a> <a class="btn ghost" href="/records/${esc(store.token)}.csv" download>Spreadsheet (CSV)</a></div></div>
+    <table><thead><tr><th>When</th><th>Who</th><th>For</th><th>Amount</th><th>Status</th><th>Onchain</th></tr></thead><tbody>
+    ${me.requests
+      .map(
+        (r: any) => `<tr><td>${new Date(r.created_at * 1000).toLocaleString("en-NG", { dateStyle: "short", timeStyle: "short" })}</td><td>${esc(r.staff_name)}</td>
+        <td>${esc(r.purpose)} <span class=muted>(${esc(r.category)})</span></td><td>${amt(r, r.amount)}${dollars(r)}${r.receipt_amount != null ? `<br><span class=muted>${settleText(r, amt)}</span>` : ""}</td>
+        <td><span class="pill ${esc(r.status)}">${esc(r.status.replace("_", " "))}</span></td>
+        <td>${txLink(r.pay_tx, "paid")} ${txLink(r.retire_tx, "retired", true)} <a href="/slip/${esc(store.token)}/${r.id}" target=_blank>receipt</a> ${r.receipt_path ? `<a href="/receipt/${esc(store.token)}/${r.id}" target=_blank>photo</a>` : ""}</td></tr>`,
+      )
+      .join("") || `<tr><td colspan=6 class=muted>Nothing yet.</td></tr>`}
+    </tbody></table>
+  </div>
+  </section>
+  </div></div>`;
+  wireTabs();
 
   wireFunding(me.business.wallet, usdt, Number(celoBal) / 1e18);
   wireRename(me);
