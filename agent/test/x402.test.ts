@@ -25,3 +25,26 @@ test("each payout is confirmed after the reply and marked verified", async () =>
   const row = db.prepare("SELECT verified FROM txlog").get() as { verified: number };
   assert.equal(row.verified, 1);
 });
+
+test("x402 payments are signed in-process: an EIP-3009 authorization the gateway can verify, capped at $0.02", async () => {
+  const { signExactPayment } = await import("../src/x402.js");
+  const { privateKeyToAccount } = await import("viem/accounts");
+  const { recoverTypedDataAddress } = await import("viem");
+  const key = `0x${"42".repeat(32)}` as const;
+  const offer = { scheme: "exact", network: "celo", maxAmountRequired: "10000", payTo: "0x20faAca5F980E29639A0FCC6dcA6988E18ed333B", asset: "0x48065fbBE25f71C9282ddf5e1cD6D6A887483D5e", maxTimeoutSeconds: 60, extra: { name: "Tether USD", version: "1" } };
+  const p = JSON.parse(Buffer.from(await signExactPayment(key, offer, 1_000_000), "base64").toString());
+  assert.equal(p.x402Version, 1);
+  assert.equal(p.scheme, "exact");
+  const a = p.payload.authorization;
+  assert.equal(a.value, "10000");
+  assert.equal(a.validBefore, String(1_000_000 + 60));
+  const who = await recoverTypedDataAddress({
+    domain: { name: "Tether USD", version: "1", chainId: 42220, verifyingContract: offer.asset as `0x${string}` },
+    types: { TransferWithAuthorization: [{ name: "from", type: "address" }, { name: "to", type: "address" }, { name: "value", type: "uint256" }, { name: "validAfter", type: "uint256" }, { name: "validBefore", type: "uint256" }, { name: "nonce", type: "bytes32" }] },
+    primaryType: "TransferWithAuthorization",
+    message: { ...a, value: BigInt(a.value), validAfter: BigInt(a.validAfter), validBefore: BigInt(a.validBefore) },
+    signature: p.payload.signature,
+  });
+  assert.equal(who, privateKeyToAccount(key).address);
+  await assert.rejects(signExactPayment(key, { ...offer, maxAmountRequired: "50000" }), /above/);
+});

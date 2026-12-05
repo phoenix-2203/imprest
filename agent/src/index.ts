@@ -33,6 +33,11 @@ serve({ fetch: app.fetch, port: config.port, hostname: process.env.HOST ?? "127.
   console.log(`Imprest on 127.0.0.1:${config.port} · bot @${me.username}`),
 );
 // NO_BOT=1 serves the web and API only (e.g. a local dashboard while the VPS runs the bot).
+{
+  const { x402Address } = await import("./x402.js");
+  const a = x402Address();
+  console.log(process.env.X402_CONFIRM === "off" ? "[x402] checks off (X402_CONFIRM=off)" : a ? `[x402] checks paid from ${a} (keep a little USD₮ there)` : "[x402] checks paid by the buy CLI");
+}
 if (process.env.NO_BOT !== "1") bot.start({ drop_pending_updates: true, onStart: () => console.log("bot polling") });
 else console.log("bot not started (NO_BOT=1)");
 
