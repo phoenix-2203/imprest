@@ -1,12 +1,16 @@
 # Imprest
 
-**Shared money with proof of every spend.**
+**Treasuries got multisigs. Petty cash got an agent.** Shared money with proof of every spend.
 
 One dollar float for a team, DAO or community. Members ask for what they need in their own currency: *"50 team lunch"* in reais, *"10,000 venue deposit"* in naira, *"20 domain"* in dollars. An agent checks the request against limits a contract enforces, buys the member's currency on Textile FX from the group's own wallet, and pays them. It won't pay them again until they **prove the spend**, with the vendor payment's transaction hash or a receipt photo. Every payment, every swap and every proof is on Celo, and the group's book writes itself.
 
 Built on Celo mainnet for **Agents Open for Business** (Loops House) · Tracks: **Stablecoin Corridors (Textile FX)** and **Altana Smart Agentic Wallets** · ERC-8004 agent **[#10224](https://8004scan.io/agents/celo/10224)**
 
 Live: [imprest.duckdns.org](https://imprest.duckdns.org)
+
+**▶ Demo video (3 min):** [youtu.be/odH_-qzK8l8](https://youtu.be/odH_-qzK8l8)
+
+[![Imprest demo video: Treasuries got multisigs. Petty cash got an agent.](https://img.youtube.com/vi/odH_-qzK8l8/maxresdefault.jpg)](https://youtu.be/odH_-qzK8l8)
 
 ---
 
@@ -49,7 +53,7 @@ Owner (web / Telegram)        approve big requests · check doubtful receipts ·
 | **Receipts and records** | A printable receipt for every payout (amount, cost to the group, rate, proof, change, links to Celo), a PDF statement and a CSV of every payout so far, for the owner (whole group) and each member (their own), and a monthly spending book. |
 | **AI helper (Groq, optional)** | Members can write to the bot in their own words ("abeg I need 20 dollars for hosting", "it came to 5.40") and a Groq model reads what they mean, and reads receipt photos for the owner (a total, not an invoice number). It never decides: it picks one action from a fixed list, money moves only after the member taps Yes and goes through the same limits and contract, its replies can't contain numbers it wasn't given, addresses or links, a pasted recovery phrase is caught before anything is sent, and if Groq is down the bot falls back to its own parser. Off per group from the owner page, or for everyone with `AI_CHAT=off`. Messages and receipt photos are sent to Groq to do this. |
 | **x402 on buy** | Every transaction the agent sends is confirmed independently of its own RPC: it pays Chainstack on buy $0.01 in USD₮ over x402 per check, signed from Imprest's own small x402 wallet. Each payout is checked seconds after it lands; anything not yet confirmed (older transactions included) is checked in one batched call, up to 2,000 per cent. The proof page shows ✓ x402 on each. |
-| **Proof page** | Every transaction Imprest sent, our own tests labelled `test`; each visitor's browser checks the attribution tag itself. |
+| **Proof page** | Every transaction Imprest sent: payouts, receipts, returns and swap-backs to USD₮ (Textile in both directions), each x402-confirmed. Our own tests are labelled `test` from the current list of our wallets, never counted as real use; each visitor's browser checks the attribution tag itself. |
 | **Try to fiddle it** | On the landing page, the real request and receipt rules run against a throwaway demo group: over the limit, a second advance, a reused receipt, a stranger. Nothing is sent on Celo. |
 
 ### Two layers of limits, on purpose
@@ -132,7 +136,7 @@ web/        landing, owner setup & dashboard, member page, proof page (Vite)
 deploy/     systemd unit, Caddy example, VPS guide
 ```
 
-Tests: 16 contract, 71 agent (`npm test -w contracts && npm test -w agent`).
+Tests: 16 contract, 110 agent, including a 20-member simultaneous-claim test (`npm test -w contracts && npm test -w agent`).
 
 ## Run it
 
