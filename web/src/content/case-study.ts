@@ -27,9 +27,15 @@ const QUABNIX: CaseStudy = {
 
 const MINI_KITCHEN: CaseStudy = {
   business: "Mini Kitchen",
-  uses: "A Web3 community that pays for its tools, subscriptions and dev costs through Imprest, in naira or USD₮.",
+  uses: "A Web3 community whose members work together and help each other, sharing the cost of bills like VPS hosting, Discord, Claude and other subscriptions.",
   staff: 3,
+  changed:
+    "Members chip in for shared bills, but paying used to wait until a dev or team member was around, with the money sitting in one person's wallet. Now it sits in the group's float, and whoever needs to pay a bill can, with a receipt to show for it.",
   did: "₦60,000 for their Claude plan, ₦9,900 for X Premium, ₦3,000 for Discord Nitro and $2 of gas for a mint, each closed with a receipt. A ₦5,000 advance they didn't need came back in full and was swapped back to USD₮ within seconds. Five advances, five closed.",
+  quote: {
+    text: "Paying our bills used to mean waiting until a dev or team member was around. With Imprest, the money doesn't sit in one person's wallet while we wait. We've already used it to pay some of our December bills, and honestly, we like it.",
+    who: "Team member (CM), Mini Kitchen",
+  },
   wallet: "0x951121D4eb582B9a964eBEc9c16BC29E48892DBb",
 };
 
@@ -37,7 +43,13 @@ const FRANCIS_GIVEAWAY: CaseStudy = {
   business: "Francis' Giveaway Float",
   uses: "A community giveaway sponsored by Francis: members claimed a small advance each, first come, first paid.",
   staff: 5,
+  changed:
+    "Sponsoring a giveaway across regions used to mean swapping and sending local currency to each person. With Imprest, Francis funded one USD₮ float and each member claimed in their own currency.",
   did: "Five members were paid within four minutes of the float opening, each in the currency they chose: naira, Argentine pesos or USD₮, for airtime, data, lunch, food and a battery.",
+  quote: {
+    text: "Running the giveaway with Imprest was fun and easy. I didn't have to swap and send local currencies to people in different regions: each community member claimed in their own currency, and I never had to swap anything for them.",
+    who: "Francis, sponsor",
+  },
   wallet: "0x23537A98006374fea6937606Ce22E85Bd19Bdd33",
 };
 

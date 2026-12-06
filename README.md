@@ -64,9 +64,15 @@ A carefully edited receipt photo can't be caught by reading it. That's why the v
 
 Three groups outside our team use Imprest on Celo mainnet, each named with their consent. Every claim below links to their own wallet; their transactions are on the [proof page](https://imprest.duckdns.org/proof.html), tagged *real user* and x402-confirmed.
 
-**Mini Kitchen**, a Web3 community, pays for its tools, subscriptions and dev costs through Imprest. So far: ₦60,000 for their Claude plan, ₦9,900 for X Premium, ₦3,000 for Discord Nitro and $2 of gas for a mint, each closed with a receipt. A ₦5,000 advance they didn't need came back in full and was swapped back to USD₮ through Textile within seconds. Five advances, five closed. Group wallet: [`0x9511…2DBb`](https://celoscan.io/address/0x951121D4eb582B9a964eBEc9c16BC29E48892DBb).
+**Mini Kitchen**, a Web3 community whose members work together and help each other, shares the cost of bills like VPS hosting, Discord, Claude and other subscriptions. Before, paying waited until a dev or team member was around, with the money sitting in one person's wallet; now it sits in the group's float. So far: ₦60,000 for their Claude plan, ₦9,900 for X Premium, ₦3,000 for Discord Nitro and $2 of gas for a mint, each closed with a receipt. A ₦5,000 advance they didn't need came back in full and was swapped back to USD₮ through Textile within seconds. Five advances, five closed. Group wallet: [`0x9511…2DBb`](https://celoscan.io/address/0x951121D4eb582B9a964eBEc9c16BC29E48892DBb).
+
+> "Paying our bills used to mean waiting until a dev or team member was around. With Imprest, the money doesn't sit in one person's wallet while we wait. We've already used it to pay some of our December bills, and honestly, we like it."
+> — Team member (CM), Mini Kitchen
 
 **Francis' Giveaway Float**, a community giveaway sponsored by Francis: members claimed a small advance each, first come, first paid. Five members were paid within four minutes of the float opening, each in the currency they chose (naira, Argentine pesos or USD₮), for airtime, data, lunch, food and a battery. Payouts are lined up one at a time per group, so simultaneous claims don't collide. Group wallet: [`0x2353…dd33`](https://celoscan.io/address/0x23537A98006374fea6937606Ce22E85Bd19Bdd33).
+
+> "Running the giveaway with Imprest was fun and easy. I didn't have to swap and send local currencies to people in different regions: each community member claimed in their own currency, and I never had to swap anything for them."
+> — Francis, sponsor
 
 **Quabnix Labs** (Nigeria), two partners who build for hackathons, paid for the VPS behind their build. Before, whoever ran short had to ask the other partner for money every time a subscription came due. Now they keep one shared float that both can top up, draw from it whenever a development cost comes up, and every payment comes with proof.
 
