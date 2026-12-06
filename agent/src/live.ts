@@ -1,3 +1,4 @@
+import { inLine } from "./queue.js";
 import type { Address, Hex } from "viem";
 import type { DatabaseSync } from "node:sqlite";
 import { erc20Abi, policyAbi, publicClient, teamAbi, TOKENS } from "./chain.js";
@@ -57,7 +58,7 @@ export function liveDeps(db: DatabaseSync): Deps {
       if (status !== 200) throw new Error(`AbaPay: ${status} ${body?.error ?? body?.message ?? ""}`.trim());
       return parseBillReceipt(body);
     },
-    run: (business, calls) => runAsAgent(loadSession(business.wallet, business.session_json!), calls),
+    run: (business, calls) => inLine(`wallet:${business.wallet.toLowerCase()}`, () => runAsAgent(loadSession(business.wallet, business.session_json!), calls)),
   };
 }
 
@@ -67,7 +68,7 @@ export function liveSweepDeps(db: DatabaseSync): SweepDeps {
     db,
     balanceOf: (token, wallet) => publicClient.readContract({ address: token, abi: erc20Abi, functionName: "balanceOf", args: [wallet] }),
     quoteSell: (taker, token, sellUnits) => requestQuote({ apiKey: config.textileApiKey(), taker, sellToken: token, buyToken: TOKENS.USDT, sellAmount: sellUnits }),
-    run: (business, calls) => runAsAgent(loadSession(business.wallet, business.session_json!), calls),
+    run: (business, calls) => inLine(`wallet:${business.wallet.toLowerCase()}`, () => runAsAgent(loadSession(business.wallet, business.session_json!), calls)),
     reportSwap: (q, tx: Hex) => reportSwap(config.textileApiKey(), q.rfqId, tx),
     publicUrl: config.publicUrl,
   };

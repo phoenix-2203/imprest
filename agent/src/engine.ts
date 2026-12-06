@@ -1,3 +1,4 @@
+import { inLine } from "./queue.js";
 import { encodeFunctionData, keccak256, concat, toHex, type Address, type Hex } from "viem";
 import type { DatabaseSync } from "node:sqlite";
 import { policyAbi, toUnits, fromUnits, TOKENS } from "./chain.js";
@@ -288,7 +289,13 @@ export async function payBill(d: Deps, requestId: number): Promise<Outcome> {
 /** Quotes taken when a request was checked, reused to pay it (request id → quote). */
 const heldQuotes = new Map<number, FirmQuote>();
 
-export async function payTeam(d: Deps, requestId: number, opts: { closeWith?: Hex } = {}): Promise<Outcome> {
+/** Group payouts go out one at a time per group, in the order members asked (see queue.ts). */
+export function payTeam(d: Deps, requestId: number, opts: { closeWith?: Hex } = {}): Promise<Outcome> {
+  const r = getRequest(d, requestId)!;
+  return inLine(`pay:${r.business_id}`, () => payTeamNow(d, requestId, opts));
+}
+
+async function payTeamNow(d: Deps, requestId: number, opts: { closeWith?: Hex } = {}): Promise<Outcome> {
   const r = getRequest(d, requestId)!;
   const b = getBusiness(d, r.business_id);
   const s = getStaff(d, r.staff_id);
