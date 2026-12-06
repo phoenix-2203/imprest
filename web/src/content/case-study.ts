@@ -4,16 +4,17 @@
  */
 export type CaseStudy = {
   business: string;
-  place: string;
+  place?: string;
   uses: string; // what they use Imprest for, in their words or a plain summary they approved
   staff: number;
-  changed: string; // what changed for them
+  changed?: string; // what changed for them, in their words
+  did?: string; // what they've done so far, read from their own transactions on Celo
   quote?: { text: string; who: string };
   photo?: string; // /brand/... only with consent
   wallet: string; // their group wallet, so every claim links to Celo
 };
 
-export const CASE_STUDY: CaseStudy | null = {
+const QUABNIX: CaseStudy = {
   business: "Quabnix Labs",
   place: "Nigeria",
   uses: "Paying for the VPS subscription behind the projects they build for hackathons.",
@@ -23,3 +24,22 @@ export const CASE_STUDY: CaseStudy | null = {
   quote: { text: "We just fund the float and take what we need for the build, and everything is transparent, with proof for every payment.", who: "Quab, Co-founder, Quabnix Labs" },
   wallet: "0xec509acEb3A67083F701fa330cD5b0F4cBDb089e",
 };
+
+const MINI_KITCHEN: CaseStudy = {
+  business: "Mini Kitchen",
+  uses: "A Web3 community that pays for its tools, subscriptions and dev costs through Imprest, in naira or USD₮.",
+  staff: 3,
+  did: "₦60,000 for their Claude plan, ₦9,900 for X Premium, ₦3,000 for Discord Nitro and $2 of gas for a mint, each closed with a receipt. A ₦5,000 advance they didn't need came back in full and was swapped back to USD₮ within seconds. Five advances, five closed.",
+  wallet: "0x951121D4eb582B9a964eBEc9c16BC29E48892DBb",
+};
+
+const FRANCIS_GIVEAWAY: CaseStudy = {
+  business: "Francis' Giveaway Float",
+  uses: "A community giveaway sponsored by Francis: members claimed a small advance each, first come, first paid.",
+  staff: 5,
+  did: "Five members were paid within four minutes of the float opening, each in the currency they chose: naira, Argentine pesos or USD₮, for airtime, data, lunch, food and a battery.",
+  wallet: "0x23537A98006374fea6937606Ce22E85Bd19Bdd33",
+};
+
+/** Named users, each with their consent. Empty: the pages show an honest "first groups onboarding" state. */
+export const CASE_STUDIES: CaseStudy[] = [MINI_KITCHEN, FRANCIS_GIVEAWAY, QUABNIX];

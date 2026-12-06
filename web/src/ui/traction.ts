@@ -1,6 +1,6 @@
 import { api } from "../api";
 import { FACTS, agentPage } from "../content/facts";
-import { CASE_STUDY } from "../content/case-study";
+import { CASE_STUDIES, type CaseStudy } from "../content/case-study";
 import { addrA, amountIn, copyBtn, esc, short, sumsByCurrency, txA, day } from "./money";
 import { icon } from "./icons";
 
@@ -62,15 +62,15 @@ export function tractionHtml(p: Proof) {
 /** The named user, or an honest empty state. */
 export function caseStudyHtml(p: Proof) {
   const real = (p.stores ?? []).filter((s) => !s.team && s.live);
-  if (CASE_STUDY) {
-    const c = CASE_STUDY;
-    return `<article class="imp-card imp-case">
+  if (CASE_STUDIES.length) {
+    const card = (c: CaseStudy) => `<article class="imp-card imp-case">
       <p class="imp-eyebrow">Named user</p>
-      <h3>${esc(c.business)} · ${esc(c.place)}</h3>
+      <h3>${esc(c.business)}${c.place ? ` · ${esc(c.place)}` : ""}</h3>
       <p>${esc(c.uses)}</p>
-      <dl class="imp-dl"><dt>People on Imprest</dt><dd>${c.staff}</dd><dt>What changed</dt><dd>${esc(c.changed)}</dd><dt>Their wallet</dt><dd>${addrA(c.wallet)}</dd></dl>
+      <dl class="imp-dl"><dt>People paid</dt><dd>${c.staff}</dd>${c.changed ? `<dt>What changed</dt><dd>${esc(c.changed)}</dd>` : ""}${c.did ? `<dt>On chain so far</dt><dd>${esc(c.did)}</dd>` : ""}<dt>Their wallet</dt><dd>${addrA(c.wallet)}</dd></dl>
       ${c.quote ? `<blockquote class="imp-quote">“${esc(c.quote.text)}”<cite>${esc(c.quote.who)}</cite></blockquote>` : ""}
     </article>`;
+    return `<div class="imp-cases">${CASE_STUDIES.map(card).join("")}</div>`;
   }
   return `<article class="imp-card imp-case imp-case--empty">
     <p class="imp-eyebrow">Named user</p>

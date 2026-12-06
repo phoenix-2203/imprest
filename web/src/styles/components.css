@@ -189,3 +189,7 @@
 .imp-floatcard small, .imp-floatcard .imp-mono { color: rgb(255 255 255 / 0.92); }
 .imp-floatcard .imp-money { color: #fff; }
 .imp-floatcard--green { background: var(--grad-vivid); box-shadow: 0 24px 44px -22px #0a6b57; }
+
+/* Named users: one card per group, side by side when there's room. */
+.imp-cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 1rem; grid-column: 1 / -1; }
+.imp-cases .imp-case { margin: 0; }

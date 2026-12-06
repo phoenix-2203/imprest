@@ -60,16 +60,20 @@ Altana limits what the agent's key can do: which contracts and functions it can 
 
 A carefully edited receipt photo can't be caught by reading it. That's why the vendor transaction hash is the main proof, and why exposure is capped per member on chain, one proof closes one advance, every proof reaches the owner, and every payment is on a public ledger. Fraud stays small, slow and visible.
 
-## Named user: Quabnix Labs (Nigeria)
+## Named users
 
-Quabnix Labs is two partners who build for hackathons. They use Imprest to pay for the VPS subscription behind their projects.
+Three groups outside our team use Imprest on Celo mainnet, each named with their consent. Every claim below links to their own wallet; their transactions are on the [proof page](https://imprest.duckdns.org/proof.html), tagged *real user* and x402-confirmed.
 
-Before, whoever ran short had to ask the other partner for money every time a subscription came due. Now they keep one shared float that both can top up, draw from it whenever a development cost comes up, and every payment comes with proof.
+**Mini Kitchen**, a Web3 community, pays for its tools, subscriptions and dev costs through Imprest. So far: ₦60,000 for their Claude plan, ₦9,900 for X Premium, ₦3,000 for Discord Nitro and $2 of gas for a mint, each closed with a receipt. A ₦5,000 advance they didn't need came back in full and was swapped back to USD₮ through Textile within seconds. Five advances, five closed. Group wallet: [`0x9511…2DBb`](https://celoscan.io/address/0x951121D4eb582B9a964eBEc9c16BC29E48892DBb).
+
+**Francis' Giveaway Float**, a community giveaway sponsored by Francis: members claimed a small advance each, first come, first paid. Five members were paid within four minutes of the float opening, each in the currency they chose (naira, Argentine pesos or USD₮), for airtime, data, lunch, food and a battery. Payouts are lined up one at a time per group, so simultaneous claims don't collide. Group wallet: [`0x2353…dd33`](https://celoscan.io/address/0x23537A98006374fea6937606Ce22E85Bd19Bdd33).
+
+**Quabnix Labs** (Nigeria), two partners who build for hackathons, paid for the VPS behind their build. Before, whoever ran short had to ask the other partner for money every time a subscription came due. Now they keep one shared float that both can top up, draw from it whenever a development cost comes up, and every payment comes with proof.
 
 > "We just fund the float and take what we need for the build, and everything is transparent, with proof for every payment."
 > — Quab, Co-founder, Quabnix Labs
 
-Their group wallet: [`0xec509acEb3A67083F701fa330cD5b0F4cBDb089e`](https://celoscan.io/address/0xec509acEb3A67083F701fa330cD5b0F4cBDb089e). Their payouts and receipts are on the [proof page](https://imprest.duckdns.org/proof.html), tagged *real user*.
+Group wallet: [`0xec509…089e`](https://celoscan.io/address/0xec509acEb3A67083F701fa330cD5b0F4cBDb089e).
 
 ## Live on Celo mainnet
 
