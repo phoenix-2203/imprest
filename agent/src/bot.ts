@@ -175,7 +175,11 @@ export function makeBot(deps: Deps): Bot & { hooks: BotHooks } {
     const paidIn = b.version === 2
       ? ` You're paid in ${currency(cur).name}${rate ? `: about ${money(cur, Math.round(rate * 100) / 100)} per $1, so up to about ${money(cur, Math.floor(fromUnits(l.perRequestUnits) * rate))} per request. Ask in ${currency(cur).name}` : ""}.`
       : "";
-    return `📊 Today you can still draw ${m(fromUnits(l.dailyLeft))} (up to ${m(fromUnits(l.perRequestUnits))} at a time). Open advances: ${l.openAdvances} of ${l.maxOpen}.${paidIn}`;
+    // What's in the group's pot right now (the wallet is public on Celo anyway).
+    const pot = b.version === 2
+      ? await publicClient.readContract({ address: TOKENS.USDT, abi: erc20Abi, functionName: "balanceOf", args: [b.wallet as Address] }).then((u) => `\n💰 ${b.name}'s float has ${money("USDT", fromUnits(u))} USD₮ right now.`).catch(() => "")
+      : "";
+    return `📊 Today you can still draw ${m(fromUnits(l.dailyLeft))} (up to ${m(fromUnits(l.perRequestUnits))} at a time). Open advances: ${l.openAdvances} of ${l.maxOpen}.${paidIn}${pot}`;
   }
   const returnUrl = (s: Staff) => (config.publicUrl.startsWith("https://") ? `${config.publicUrl}/staff.html#${s.invite_token}&return=1` : undefined);
   /** The member page with "send the whole advance back" open. */

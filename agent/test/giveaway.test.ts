@@ -21,6 +21,7 @@ test("giveaway rush: 20 members ask for ₦2,000 in the same instant against a $
   const deps: Deps = {
     db,
     bufferNaira: 0,
+    cngnBalance: async () => 0n,
     readLimits: async () => ({ active: true, openAdvances: 0, maxOpen: 1, perRequestUnits: USD(2), dailyLeft: USD(2), floatLeft: float }),
     quote: async () => { throw new Error("v1 only"); },
     // Textile: a fresh firm quote each time, after a little network delay

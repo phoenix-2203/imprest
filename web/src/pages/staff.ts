@@ -8,6 +8,7 @@ import { stamp } from "../ui/stamp";
 import { toast } from "../ui/toast";
 import { bindCopy, copyBtn, day, daysSince, esc, naira, short, txA } from "../ui/money";
 import { CURRENCIES, PRESETS, money } from "../content/currencies";
+import { pub, TOKENS, erc20 } from "../shared";
 
 /**
  * The staff app: mobile first, light enough for MiniPay on a cheap Android.
@@ -98,6 +99,7 @@ function hero(me: Me) {
       ? `<p class="imp-st-can">Retire your open advance to ask again.</p>`
       : `<p class="imp-st-can">You can ask for up to</p><p class="imp-money imp-money--xl"><span class="imp-hl">${lim(canAsk)}</span></p>${team && cur !== "USDT" ? `<p class="imp-st-can" id="canLocal" data-usd="${canAsk}"></p>` : ""}`}
     <p class="imp-muted imp-small">${lim(me.perRequest)} per request · ${left != null ? `${lim(left)} left of ${lim(me.daily)} today` : `${lim(me.daily)} a day`}</p>
+    ${team ? `<p class="imp-muted imp-small" id=potLine>Group float: checking…</p>` : ""}
   </section>`;
 }
 
@@ -234,6 +236,15 @@ async function render(): Promise<void> {
   } else owedCur = cur;
   if (me.token) decimals = me.token.decimals;
   document.title = `${me.business} · ${team ? "group float" : "petty cash"} · Imprest`;
+  // What's in the group's pot right now, read from Celo (the group wallet is public).
+  if (team && me.storeWallet)
+    void pub
+      .readContract({ address: TOKENS.USDT, abi: erc20, functionName: "balanceOf", args: [me.storeWallet as `0x${string}`] })
+      .then((u) => {
+        const el = document.getElementById("potLine");
+        if (el) el.textContent = `Group float: ${money("USDT", Number(u) / 1e6)} USD₮ right now`;
+      })
+      .catch(() => document.getElementById("potLine")?.remove());
   app.innerHTML = `${hero(me)}
     ${(me.owedToThem ?? []).map((o) => `<section class="imp-card imp-st-note"><p>The group owes you <b>${esc(money(o.currency, o.amount))}</b> for the over-spend on ${esc(o.purpose)}. The owner pays it back; you'll see it here and on Telegram.</p></section>`).join("")}
     ${me.inReview?.length ? reviewCard(me) : me.open.length ? openCard(me) : askCard(me)}
