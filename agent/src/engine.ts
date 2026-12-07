@@ -364,6 +364,9 @@ const openAdvance = (d: Deps, staffId: number) =>
 export async function submitReceipt(d: Deps, staffId: number, receipt: Uint8Array, receiptPath: string, claimed: number | null): Promise<Outcome> {
   const r = openAdvance(d, staffId);
   if (!r) return { ok: false, message: "You have no open advance to retire." };
+  // The owner chose transaction proof only: a photo can't close an advance.
+  if ((getBusiness(d, r.business_id) as any).proof === "hash")
+    return { ok: false, message: "Your group asks for the payment's transaction hash as proof, not a photo. Pay the vendor from your wallet and send the hash here, or send the money back." };
   if (!d.readReceipt) {
     if (claimed == null) return { ok: false, message: "Add the amount on the receipt as the caption, e.g. 7500." };
     if (Math.abs(claimed - r.amount) > 0.005) return toOwner(d, r, receiptPath, claimed, "No receipt reader is running, so the owner checks it.");
@@ -515,6 +518,9 @@ export async function retireWithTx(d: Deps, staffId: number, hash: Hex): Promise
   const back = fromMe.filter((t) => t.to.toLowerCase() === b.wallet.toLowerCase());
   const mine = fromMe.filter((t) => ![b.wallet, b.policy ?? ""].map((x) => x.toLowerCase()).includes(t.to.toLowerCase()));
   if (!mine.length && !back.length) return { ok: false, message: `I can't see a ${cur.name} payment from your wallet to a vendor in that transaction.` };
+  // The owner chose photo receipts only: a payment hash can't close an advance (money sent back still can).
+  if (mine.length && (b as any).proof === "photo")
+    return { ok: false, message: `${b.name} asks for a photo of the receipt as proof, not a transaction. Send a photo of it here. (Sending unused money back with a transaction still works.)` };
   if (time < (r.paid_at ?? r.created_at)) return { ok: false, message: "That payment was made before this advance was paid." };
   const spent = Math.round(mine.reduce((n, t) => n + t.amount, 0) * 100) / 100;
   const returned = Math.round(back.reduce((n, t) => n + t.amount, 0) * 100) / 100;

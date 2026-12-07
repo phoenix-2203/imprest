@@ -141,7 +141,7 @@ export function openDb(dataDir: string, file = "imprest.db"): DatabaseSync {
     } catch {}
   }
   // v2 teams: the business records its rules version; each member has a payout currency.
-  for (const [t, col] of [["businesses", "version INTEGER NOT NULL DEFAULT 1"], ["staff", "currency TEXT NOT NULL DEFAULT 'cNGN'"], ["businesses", "ai_chat INTEGER NOT NULL DEFAULT 1"]]) {
+  for (const [t, col] of [["businesses", "version INTEGER NOT NULL DEFAULT 1"], ["staff", "currency TEXT NOT NULL DEFAULT 'cNGN'"], ["businesses", "ai_chat INTEGER NOT NULL DEFAULT 1"], ["businesses", "proof TEXT NOT NULL DEFAULT 'any'"]]) {
     try {
       db.exec(`ALTER TABLE ${t} ADD COLUMN ${col}`);
     } catch {}

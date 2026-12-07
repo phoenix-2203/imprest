@@ -159,8 +159,9 @@ export function makeApi(d: ApiDeps): Hono {
   app.patch("/api/me", async (c) => {
     const b = owner(c);
     if (!b) return c.json({ error: "unknown owner" }, 401);
-    const body = await c.req.json<{ approvalOver?: number; upgrade?: boolean; agentId?: string; name?: string; aiChat?: boolean }>();
+    const body = await c.req.json<{ approvalOver?: number; upgrade?: boolean; agentId?: string; name?: string; aiChat?: boolean; proof?: string }>();
     // The AI helper in Telegram, per group (members' messages go to Groq only when it's on).
+    if (body.proof && ["any", "photo", "hash"].includes(body.proof)) db.prepare("UPDATE businesses SET proof = ? WHERE id = ?").run(body.proof, b.id);
     if (typeof body.aiChat === "boolean") db.prepare("UPDATE businesses SET ai_chat = ? WHERE id = ?").run(body.aiChat ? 1 : 0, b.id);
     // The team's name (what members, the bot and the proof page show). Nothing on chain depends on it.
     if (typeof body.name === "string") {
@@ -199,6 +200,7 @@ export function makeApi(d: ApiDeps): Hono {
         // Payout currencies the agent's key can swap back to USD₮ itself (keys granted before returns existed: none).
         // The AI helper: available when the server has a Groq key; the owner can switch it off for the group.
         ai: { available: !!process.env.GROQ_API_KEY && (process.env.AI_CHAT ?? "on") !== "off", on: (b as any).ai_chat !== 0 },
+        proof: (b as any).proof ?? "any",
         agentSwapsBack: Object.keys(CURRENCIES).filter((k) => k !== "USDT" && keyCanSell(b.session_json, currency(k).address)),
       },
       sessionKey: d.sessionKey(b.wallet as Address),

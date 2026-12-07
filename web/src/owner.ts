@@ -741,6 +741,13 @@ async function dashboardView(me: any) {
   </div>
   </section>
   <section data-tab=settings>
+  <div class=card><h2>Proof you accept</h2>
+    <p class=muted>What members must send to close an advance. Sending unused money back always works.</p>
+    <select id=proofKind style="max-width:28rem">
+      <option value=any>Either a receipt photo or a payment's transaction hash</option>
+      <option value=photo>Receipt photo only (a hash could be a payment to a friend)</option>
+      <option value=hash>Transaction hash only (paid to the vendor from their wallet)</option>
+    </select><div id=proofOut class=msg></div></div>
   ${me.business.ai?.available ? `<div class=card><h2>AI helper</h2>
     <p class=muted>Members can write to the Telegram bot in their own words ("I need 20 dollars for hosting", "it came to 5.40"). The AI only works out what they mean; every request still needs their Yes, your limits and your rules, and receipt photos still come to you. Their messages and receipt photos are read by Groq to do this.</p>
     <label class=aiToggle><input type=checkbox id=aiChat ${me.business.ai.on ? "checked" : ""}> Use the AI helper for this group</label><div id=aiOut class=msg></div></div>` : ""}
@@ -838,6 +845,20 @@ async function dashboardView(me: any) {
 
   wireFunding(me.business.wallet, usdt, Number(celoBal) / 1e18);
   wireRename(me);
+  const proofSel = document.querySelector<HTMLSelectElement>("#proofKind");
+  if (proofSel) {
+    proofSel.value = me.business.proof ?? "any";
+    proofSel.onchange = async () => {
+      try {
+        await api("/api/me", { method: "PATCH", token: store.token, body: JSON.stringify({ proof: proofSel.value }) });
+        $("#proofOut").className = "msg ok";
+        $("#proofOut").textContent = proofSel.value === "photo" ? "Saved. Members must send a photo of the receipt." : proofSel.value === "hash" ? "Saved. Members must send the payment's transaction hash." : "Saved. Members can send either.";
+      } catch (e: any) {
+        $("#proofOut").className = "msg bad";
+        $("#proofOut").textContent = e.message;
+      }
+    };
+  }
   const aiBox = document.querySelector<HTMLInputElement>("#aiChat");
   if (aiBox)
     aiBox.onchange = async () => {

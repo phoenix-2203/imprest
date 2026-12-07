@@ -473,3 +473,25 @@ test("owner review: an over-spent receipt closes the advance in full and the tea
   assert.deepEqual(owedToMember(deps.db, 1), []);
   assert.equal((await payBack(deps, a.request!.id)).ok, false); // only once
 });
+
+test("the owner chooses the proof: photo only refuses a vendor hash (returns still work); hash only refuses a photo", async () => {
+  const { deps } = world();
+  const staffW = "0x00000000000000000000000000000000000000a1", vendor = "0x00000000000000000000000000000000000000ee";
+  const group = (deps.db.prepare("SELECT wallet FROM businesses WHERE id = 1").get() as { wallet: string }).wallet;
+  await ask(deps, 1, "2000 diesel");
+  deps.db.prepare("UPDATE businesses SET proof = 'photo' WHERE id = 1").run();
+  deps.readTransfers = async () => ({ ok: true, time: Math.floor(Date.now() / 1000) + 5, transfers: [{ from: staffW, to: vendor, amount: 1800 }] });
+  const byHash = await retireWithTx(deps, 1, ("0x" + "34".repeat(32)) as any);
+  assert.equal(byHash.ok, false);
+  assert.match(byHash.message, /photo of the receipt/);
+  // Sending the whole advance back still closes it, whatever the setting.
+  deps.readTransfers = async () => ({ ok: true, time: Math.floor(Date.now() / 1000) + 5, transfers: [{ from: staffW, to: group, amount: 2000 }] });
+  const back = await retireWithTx(deps, 1, ("0x" + "35".repeat(32)) as any);
+  assert.equal(back.request?.status, "retired");
+  // Hash only: a photo is refused before anything is read or stored.
+  await ask(deps, 1, "2000 diesel again");
+  deps.db.prepare("UPDATE businesses SET proof = 'hash' WHERE id = 1").run();
+  const photo = await submitReceipt(deps, 1, new Uint8Array([1, 2, 3]), "x.jpg", 2000);
+  assert.equal(photo.ok, false);
+  assert.match(photo.message, /transaction hash/);
+});
