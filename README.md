@@ -66,12 +66,17 @@ A carefully edited receipt photo can't be caught by reading it. That's why the v
 
 ## Named users
 
-Three groups outside our team use Imprest on Celo mainnet, each named with their consent. Every claim below links to their own wallet; their transactions are on the [proof page](https://imprest.duckdns.org/proof.html), tagged *real user* and x402-confirmed.
+Four groups outside our team use Imprest on Celo mainnet, each named with their consent. Every claim below links to their own wallet; their transactions are on the [proof page](https://imprest.duckdns.org/proof.html), tagged *real user* and x402-confirmed.
 
 **Mini Kitchen**, a Web3 community whose members work together and help each other, shares the cost of bills like VPS hosting, Discord, Claude and other subscriptions. Before, paying waited until a dev or team member was around, with the money sitting in one person's wallet; now it sits in the group's float. So far: ₦60,000 for their Claude plan, ₦9,900 for X Premium, ₦3,000 for Discord Nitro and $2 of gas for a mint, each closed with a receipt. A ₦5,000 advance they didn't need came back in full and was swapped back to USD₮ through Textile within seconds. Five advances, five closed. Group wallet: [`0x9511…2DBb`](https://celoscan.io/address/0x951121D4eb582B9a964eBEc9c16BC29E48892DBb).
 
 > "Paying our bills used to mean waiting until a dev or team member was around. With Imprest, the money doesn't sit in one person's wallet while we wait. We've already used it to pay some of our December bills, and honestly, we like it."
 > — Team member (CM), Mini Kitchen
+
+**Ojajuni Family Pot**, a family: Mum funds one pot, and her two sons in school ask for what they need from their phones. They used to have to reach her first; now they're paid in seconds within her limits and send proof of what they bought. So far: ₦11,500 for school manuals and ₦2,000 for airtime, both closed with receipts (Mum forgave ₦1 of unspent change). The family's float is its own registered agent, ERC-8004 #10336. Group wallet: [`0xf3e4…2A8C`](https://celoscan.io/address/0xf3e4b55847B36DE60BC427A09782F07F536d2A8C).
+
+> "I love that I don't have to be available before the kids get their money. I really enjoyed the process."
+> — Mrs Ojajuni, Mom
 
 **Francis' Giveaway Float**, a community giveaway sponsored by Francis: members claimed a small advance each, first come, first paid. Five members were paid within four minutes of the float opening, each in the currency they chose (naira, Argentine pesos or USD₮), for airtime, data, lunch, food and a battery. Payouts are lined up one at a time per group, so simultaneous claims don't collide. Group wallet: [`0x2353…dd33`](https://celoscan.io/address/0x23537A98006374fea6937606Ce22E85Bd19Bdd33).
 

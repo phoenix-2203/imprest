@@ -53,5 +53,16 @@ const FRANCIS_GIVEAWAY: CaseStudy = {
   wallet: "0x23537A98006374fea6937606Ce22E85Bd19Bdd33",
 };
 
+const OJAJUNI_FAMILY: CaseStudy = {
+  business: "Ojajuni Family Pot",
+  uses: "A family: Mum funds one pot, and her two sons in school ask for what they need from their phones.",
+  staff: 2,
+  changed:
+    "The boys used to have to reach Mum before they could get money for school needs. Now she funds the pot, they're paid in seconds within the limits she set, and they send proof of what they bought.",
+  did: "₦11,500 for school manuals and ₦2,000 for airtime, both closed with receipts (₦1,999 of the ₦2,000 was spent, and Mum forgave the ₦1). The family's float is registered as an agent on Celo, ERC-8004 #10336.",
+  quote: { text: "I love that I don't have to be available before the kids get their money. I really enjoyed the process.", who: "Mrs Ojajuni, Mom" },
+  wallet: "0xf3e4b55847B36DE60BC427A09782F07F536d2A8C",
+};
+
 /** Named users, each with their consent. Empty: the pages show an honest "first groups onboarding" state. */
-export const CASE_STUDIES: CaseStudy[] = [MINI_KITCHEN, FRANCIS_GIVEAWAY, QUABNIX];
+export const CASE_STUDIES: CaseStudy[] = [MINI_KITCHEN, OJAJUNI_FAMILY, FRANCIS_GIVEAWAY, QUABNIX];
