@@ -2,7 +2,7 @@ import "../style.css";
 import "../styles/proof.css";
 import { chrome } from "../ui/chrome";
 import { AMOUNT_RE, amountIn, bindCopy, esc, short, sumsByCurrency, txA, addrA } from "../ui/money";
-import { getProof, identityHtml, tractionHtml, caseStudyHtml, type Proof, type ProofTx } from "../ui/traction";
+import { getProof, identityHtml, tractionHtml, caseStudyHtml, groupsHtml, type Proof, type ProofTx } from "../ui/traction";
 
 chrome("/proof.html");
 const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector(s) as T;
@@ -59,7 +59,7 @@ const what = (t: ProofTx) => {
 function render(p: Proof) {
   const months = [...new Set(p.transactions.map((t) => new Date(t.created_at * 1000).toISOString().slice(0, 7)))];
   $("#top").innerHTML = tractionHtml(p);
-  $("#ids").innerHTML = identityHtml(p) + caseStudyHtml(p);
+  $("#ids").innerHTML = identityHtml(p) + caseStudyHtml(p) + groupsHtml(p);
   bindCopy($("#ids"));
   $("#fMonth").innerHTML = `<option value="">All months</option>${months.map((m) => `<option>${m}</option>`).join("")}`;
 

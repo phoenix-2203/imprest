@@ -8,7 +8,7 @@ import { addrA, bindCopy, esc, naira, txA } from "../ui/money";
 import { usd } from "../content/currencies";
 import { stamp } from "../ui/stamp";
 import { reduced, whenSeen } from "../ui/motion";
-import { caseStudyHtml, getProof, identityHtml, tractionHtml, type Proof } from "../ui/traction";
+import { caseStudyHtml, getProof, groupsHtml, identityHtml, tractionHtml, type Proof } from "../ui/traction";
 
 chrome("/");
 const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector(s) as T;
@@ -122,7 +122,7 @@ function tracks(p: Proof | null) {
 getProof()
   .then((p) => {
     $("#traction-live").innerHTML = tractionHtml(p);
-    $("#identity-live").innerHTML = caseStudyHtml(p) + identityHtml(p);
+    $("#identity-live").innerHTML = caseStudyHtml(p) + groupsHtml(p) + identityHtml(p);
     bindCopy($("#identity-live"));
     tracks(p);
   })

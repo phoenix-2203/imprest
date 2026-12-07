@@ -193,3 +193,6 @@
 /* Named users: one card per group, side by side when there's room. */
 .imp-cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 1rem; grid-column: 1 / -1; }
 .imp-cases .imp-case { margin: 0; }
+.imp-groups { grid-column: 1 / -1; margin-top: 1.5rem; }
+.imp-groups h2 { margin: 0.2rem 0 0.3rem; }
+.imp-group h3 { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }

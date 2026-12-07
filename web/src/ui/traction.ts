@@ -102,3 +102,55 @@ export function identityHtml(p: Proof) {
 
 export const shortHash = short;
 export { txA };
+
+const CURRENCY_OF: [RegExp, string][] = [
+  [/^AR\$/, "Argentine pesos"], [/^MX\$/, "Mexican pesos"], [/^COL\$/, "Colombian pesos"], [/^R\$/, "reais"],
+  [/^Rp/, "rupiah"], [/^₦/, "naira"], [/^\$/, "dollars"],
+];
+
+/**
+ * Every real group, built from the public log: it appears on its own once it makes its first payout.
+ * Our own test groups are never listed. A group that agreed to be named links to its story.
+ */
+export function groupsHtml(p: Proof): string {
+  const real = p.transactions.filter((t) => !t.team && t.business);
+  const names = [...new Set(real.filter((t) => t.kind === "disburse").map((t) => t.business!))];
+  if (!names.length) return "";
+  const named = new Set(CASE_STUDIES.map((c) => c.wallet.toLowerCase()));
+  const groups = names
+    .map((name) => {
+      const rows = real.filter((t) => t.business === name);
+      const payouts = rows.filter((t) => t.kind === "disburse");
+      const closed = rows.filter((t) => t.kind === "retire").length;
+      const currencies = [...new Set(payouts.map((t) => CURRENCY_OF.find(([re]) => re.test(t.detail ?? ""))?.[1]).filter(Boolean))] as string[];
+      const wallet = p.stores?.find((s) => s.name === name && !s.team)?.wallet ?? null;
+      return {
+        name,
+        wallet,
+        since: Math.min(...rows.map((t) => t.created_at)),
+        last: Math.max(...rows.map((t) => t.created_at)),
+        people: new Set(payouts.map((t) => (t.counterparty ?? "").toLowerCase())).size,
+        payouts: payouts.length,
+        closed,
+        currencies,
+        named: !!wallet && named.has(wallet.toLowerCase()),
+      };
+    })
+    .sort((a, b) => b.last - a.last);
+  const card = (g: (typeof groups)[number]) => `<article class="imp-card imp-group">
+      <h3>${esc(g.name)}${g.named ? ` <span class="imp-tag imp-tag--ok">named user</span>` : ""}</h3>
+      <p class="imp-muted">On Imprest since ${day(g.since)}</p>
+      <dl class="imp-dl">
+        <dt>People paid</dt><dd>${g.people}</dd>
+        <dt>Payouts</dt><dd>${g.payouts}${g.closed ? ` · ${g.closed} closed with proof or a return` : ""}</dd>
+        <dt>Paid in</dt><dd>${esc(g.currencies.join(", ") || "dollars")}</dd>
+        ${g.wallet ? `<dt>Wallet</dt><dd>${addrA(g.wallet)}</dd>` : ""}
+      </dl>
+    </article>`;
+  return `<section class="imp-groups" aria-labelledby="groups-h">
+      <p class="imp-eyebrow">Live</p>
+      <h2 id="groups-h">Groups using Imprest <span class="imp-muted" style="font-size:.6em;font-weight:500">${groups.length}</span></h2>
+      <p class="imp-muted">This list updates itself: a group appears once it makes its first real payout, with numbers read from its own transactions on Celo. Our own test groups are never listed.</p>
+      <div class="imp-cases">${groups.map(card).join("")}</div>
+    </section>`;
+}
