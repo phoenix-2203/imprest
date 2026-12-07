@@ -812,7 +812,9 @@ async function dashboardView(me: any) {
       <div><label>Max per request (${v2 ? "$" : "₦"})</label><input id=sPer type=number value=${v2 ? 25 : 10000}></div>
       <div><label>Max per day (${v2 ? "$" : "₦"})</label><input id=sDay type=number value=${v2 ? 50 : 20000}></div>
     </div>
-    <p><button id=add>Add and set their limits on Celo</button></p><div id=addOut class=msg></div>
+    <div id=more></div>
+    <p class=muted id=moreHint style="font-size:.85rem;margin:.4rem 0 0">Adding several people? Fill in a row for each and sign once.</p>
+    <p><button type=button class=ghost id=addRow>+ Add another person</button> <button id=add>Add and set their limits on Celo</button></p><div id=addOut class=msg></div>
   </div>
   </section>
   <section data-tab=activity>
@@ -868,21 +870,72 @@ async function dashboardView(me: any) {
       if (v2 && p.currency) $<HTMLSelectElement>("#sCur").value = p.currency;
       $("#formTitle").textContent = `Edit ${p.name}'s limits`;
       $("#add").textContent = "Save new limits on Celo";
+      $("#addRow").hidden = true;
+      $("#moreHint").hidden = true;
+      $("#more").replaceChildren();
       $("#formTitle").scrollIntoView({ behavior: "smooth" });
     };
   });
+  // Several people at once: one row each, all set on Celo in ONE batch, so the owner signs once.
   const add = $<HTMLButtonElement>("#add");
+  const curOptions = v2 ? Object.entries(CURRENCIES).map(([c, x]) => `<option value=${c}>${x.name} · ${x.country}</option>`).join("") : "";
+  const relabel = () => {
+    const n = 1 + document.querySelectorAll("#more .imp-ow-person").length;
+    if (!$<HTMLInputElement>("#sWallet").readOnly) add.textContent = n > 1 ? `Add ${n} people and set their limits (one passkey)` : "Add and set their limits on Celo";
+  };
+  $<HTMLButtonElement>("#addRow").onclick = () => {
+    const row = document.createElement("div");
+    row.className = "row imp-ow-person";
+    row.innerHTML = `<div><label>Name</label><input class=pName placeholder="e.g. Tolu"></div>
+      <div><label>Their Celo wallet</label><input class=pWallet placeholder="0x…"></div>
+      ${v2 ? `<div><label>Usually paid in</label><select class=pCur>${curOptions}</select></div>` : ""}
+      <div><label>Max per request (${v2 ? "$" : "₦"})</label><input class=pPer type=number value="${$<HTMLInputElement>("#sPer").value}"></div>
+      <div><label>Max per day (${v2 ? "$" : "₦"})</label><input class=pDay type=number value="${$<HTMLInputElement>("#sDay").value}"></div>
+      <div style="align-self:end"><button type=button class="ghost sm" aria-label="Remove this row">✕</button></div>`;
+    if (v2) row.querySelector<HTMLSelectElement>(".pCur")!.value = $<HTMLSelectElement>("#sCur").value;
+    row.querySelector<HTMLButtonElement>("button")!.onclick = () => (row.remove(), relabel());
+    $("#more").appendChild(row);
+    relabel();
+    row.querySelector<HTMLInputElement>(".pName")!.focus();
+  };
   add.onclick = busy(add, $("#addOut"), async () => {
-    const body = {
-      name: $<HTMLInputElement>("#sName").value,
-      wallet: $<HTMLInputElement>("#sWallet").value.trim().toLowerCase(),
-      perRequest: Number($<HTMLInputElement>("#sPer").value),
-      daily: Number($<HTMLInputElement>("#sDay").value),
-      maxOpen: 1,
-      ...(v2 ? { currency: $<HTMLSelectElement>("#sCur").value } : {}),
-    };
-    await api("/api/me/staff", { method: "POST", token: store.token, body: JSON.stringify(body) });
-    await exec([{ to: me.business.policy, data: v2 ? encodeFunctionData({ abi: teamAbi, functionName: "setMember", args: [getAddress(body.wallet), units(body.perRequest), units(body.daily), body.maxOpen] }) : encodeFunctionData({ abi: policyAbi, functionName: "setStaff", args: [getAddress(body.wallet), units(body.perRequest), units(body.daily), body.maxOpen] }) }]);
+    const people = [
+      { name: $<HTMLInputElement>("#sName").value, wallet: $<HTMLInputElement>("#sWallet").value, per: $<HTMLInputElement>("#sPer").value, day: $<HTMLInputElement>("#sDay").value, cur: v2 ? $<HTMLSelectElement>("#sCur").value : undefined },
+      ...[...document.querySelectorAll<HTMLElement>("#more .imp-ow-person")].map((r) => ({
+        name: r.querySelector<HTMLInputElement>(".pName")!.value,
+        wallet: r.querySelector<HTMLInputElement>(".pWallet")!.value,
+        per: r.querySelector<HTMLInputElement>(".pPer")!.value,
+        day: r.querySelector<HTMLInputElement>(".pDay")!.value,
+        cur: v2 ? r.querySelector<HTMLSelectElement>(".pCur")!.value : undefined,
+      })),
+    ].filter((p, i) => i === 0 || p.name.trim() || p.wallet.trim()); // ignore extra rows left empty
+    // Check every row before anything is saved or signed.
+    const seen = new Set<string>();
+    const bodies = people.map((p, i) => {
+      const who = p.name.trim() || `Row ${i + 1}`;
+      if (!p.name.trim()) throw new Error(`${who}: add a name.`);
+      let wallet: Address;
+      try {
+        wallet = getAddress(p.wallet.trim());
+      } catch {
+        throw new Error(`${who}: that wallet address doesn't look right. It should start with 0x and be 42 characters.`);
+      }
+      if (seen.has(wallet.toLowerCase())) throw new Error(`${who}: that wallet is already in the list.`);
+      seen.add(wallet.toLowerCase());
+      const perRequest = Number(p.per), daily = Number(p.day);
+      if (!(perRequest > 0) || !(daily > 0)) throw new Error(`${who}: set both limits above 0.`);
+      if (perRequest > daily) throw new Error(`${who}: the per-request limit can't be more than the daily limit.`);
+      return { name: p.name.trim(), wallet: wallet.toLowerCase(), perRequest, daily, maxOpen: 1, ...(v2 ? { currency: p.cur } : {}) };
+    });
+    for (const body of bodies) await api("/api/me/staff", { method: "POST", token: store.token, body: JSON.stringify(body) });
+    await exec(
+      bodies.map((body) => ({
+        to: me.business.policy,
+        data: v2
+          ? encodeFunctionData({ abi: teamAbi, functionName: "setMember", args: [getAddress(body.wallet), units(body.perRequest), units(body.daily), body.maxOpen] })
+          : encodeFunctionData({ abi: policyAbi, functionName: "setStaff", args: [getAddress(body.wallet), units(body.perRequest), units(body.daily), body.maxOpen] }),
+      })),
+    );
     await render();
   });
   document.querySelectorAll<HTMLButtonElement>("[data-remove]").forEach((b) => {
